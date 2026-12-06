@@ -14,9 +14,9 @@
 
 ## 3. scripts/common.ps1（0.0.0.0 ポート公開・範囲検証）復元と DeployScriptTests.fs / README.md 更新
 
-- [ ] 3.1 (`qa-tester`) 先行 Red テスト作成: `test/TagBasedVideoManager.Renamer.Tests/DeployScriptTests.fs` の `UT-RUN-ARGS`（L698-700）と `IT-13`（L756）の期待値を `0.0.0.0:${port}:5620` / `0.0.0.0:5620:5620` へ更新し、あわせて `UT-PORT-02`（`New-RunArguments` の範囲外ポート `0`, `-1`, `65536` 拒否）と `UT-PORT-03`（`Resolve-WebPort` 既定 `5620` フォールバック維持・`README.md` LAN 公開注意記載確認）を追加して復元前状態で Red を確認する
-- [ ] 3.2 (`pg-implementer`) Green 実装: `git stash list` で退避メッセージ `wip: scripts/common.ps1 0.0.0.0 port binding for update-openspec-kit-token-efficiency` のインデックスを特定して `git stash apply stash@{n}` でピンポイント復元（確認後 `drop`）し、`New-RunArguments` の `[int]$Port` へ `[ValidateRange(1, 65535)]` を追加、`README.md` に全インターフェース公開の背景・`deploy.sh` 据え置き理由・LAN 露出注意を追記して `DeployScriptTests` 全 Pass とフォーマットを確認する
-- [ ] 3.3 (`pg-reviewer` / `qa-reviewer`) Group 3 批判的レビューおよび `verify-gate.ps1 -Gate apply` 通過確認・コミット
+- [x] 3.1 (`qa-tester`) 先行 Red テスト作成: `test/TagBasedVideoManager.Renamer.Tests/DeployScriptTests.fs` の `UT-RUN-ARGS`（L698-700）と `IT-13`（L756）の期待値を `0.0.0.0:${port}:5620` / `0.0.0.0:5620:5620` へ更新し、あわせて `UT-PORT-02`（`New-RunArguments` の範囲外ポート `0`, `-1`, `65536` 拒否）と `UT-PORT-03`（`Resolve-WebPort` 既定 `5620` フォールバック維持・`README.md` LAN 公開注意記載確認）を追加して復元前状態で Red を確認する
+- [x] 3.2 (`pg-implementer`) Green 実装: `git stash list` で退避メッセージ `wip: scripts/common.ps1 0.0.0.0 port binding for update-openspec-kit-token-efficiency` のインデックスを特定して `git stash apply stash@{n}` でピンポイント復元（確認後 `drop`）し、`New-RunArguments` の `[int]$Port` へ `[ValidateRange(1, 65535)]` を追加、`README.md` に全インターフェース公開の背景・`deploy.sh` 据え置き理由・LAN 露出注意を追記して `DeployScriptTests` 全 Pass とフォーマットを確認する
+- [x] 3.3 (`pg-reviewer` / `qa-reviewer`) Group 3 批判的レビューおよび `verify-gate.ps1 -Gate apply` 通過確認・コミット
 
 ## 4. 全テスト・カバレッジ（DoD 一括実行）と Apply 完了時 Verify（se-reviewer）・UAT 準備
 

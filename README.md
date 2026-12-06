@@ -283,6 +283,14 @@ Windows 11（WSL 3.0 / Docker Desktop）および Linux（Docker / Podman）向�
 > - WSL 3.0 側にデータ（SQLite DB やサムネイル）を永続化する場合は、`appsettings.Production.json` の `DATA_DIR` に `/home/<user>/tbvm/data` または `\\wsl.localhost\<Distro>\home\<user>\tbvm\data` を設定してください。
 > - 既存コンテナの `/app/data` マウント元から別の `DATA_DIR` へ変更して再デプロイする場合、ビルド・停止前に旧パス・新パス・旧データ非削除・移行コピーコマンド（`Copy-Item` / `cp -a`）を含む警告が出力されます（詳細は [PRODUCTION_ENVIRONMENT.md](./PRODUCTION_ENVIRONMENT.md) を参照）。
 
+#### ポート公開仕様とネットワーク上の注意
+
+- **Windows（`scripts/deploy.ps1` / `scripts/common.ps1`）**: `wslc`（WSL 3）環境における WSL 境界越しのホスト接続を安定化させるため、コンテナ起動引数に `-p 0.0.0.0:<Port>:5620` を明示指定します。
+- **Linux（`scripts/deploy.sh`）**: Linux 上のコンテナランタイム（Docker / Podman）は既定で全インターフェース公開となるため、`-p ${PORT}:5620` のまま据え置いています。
+
+> [!WARNING]
+> 本 Web アプリは無認証であるため、`0.0.0.0` で公開すると同一 LAN 等の端末からポート `<Port>`（既定 `5620`）へ到達可能になります。信頼できるローカルネットワーク内でのみ利用し、必要に応じて Windows ファイアウォール設定でアクセス範囲を適切に制限してください。
+
 ### 4. AI File Renamer の構成設定 (`appsettings.json` / `appsettings.{Environment}.json`)
 
 AI File Renamer は ASP.NET Core / .NET 標準の構成思想に準拠し、ベース構成ファイル `appsettings.json` および環境別設定ファイル `appsettings.{Environment}.json`（`appsettings.Development.json` や `appsettings.Production.json` 等）から各種設定を読み込み・マージします（JSON コメント `//` および末尾カンマも許容）。

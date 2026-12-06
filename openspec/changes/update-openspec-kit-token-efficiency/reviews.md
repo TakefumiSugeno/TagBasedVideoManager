@@ -999,3 +999,236 @@
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: [HOLD-02]
 - **次のアクション**: 次グループへ
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 3 Cycle 1 (pg-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 3 (Task 3.1-3.2)
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2, §3)
+- **対象成果物**: `scripts/common.ps1`, `README.md`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の告発
+
+- **確認内容・回答**:
+  `New-RunArguments` の `[ValidateRange(1, 65535)][int]$Port`（L817）と `-p 0.0.0.0:${Port}:5620`（L838）により範囲外・非数値・`$null` が確実に拒否され、`Program.fs` L135 の待ち受けと整合する。`README.md` L286-293 の運用注意も `specs/container-deployment-scripts/spec.md` を満たす。
+- **確認根拠**: `scripts/common.ps1` L811-871、`README.md` L286-293、`specs/container-deployment-scripts/spec.md` L5-27
+
+### 設問2（§2-2）: 例外の握りつぶし・根拠のないフォールバックの検証
+
+- **確認内容・回答**: 変更箇所に例外握りつぶし・無警告フォールバックなし。`Resolve-WebPort` の既定 `5620` 返却は仕様契約通り。
+- **確認根拠**: `scripts/common.ps1` L567-582, L811-871
+
+### 設問3（§3-1）: 30%コード削減・過剰抽象化の告発（YAGNI検証）
+
+- **確認内容・回答**: 今回の変更差分に過剰抽象化なし。将来的な任意改善案として `New-RunArguments` 本体の 19 回の `.Add(...)` を配列式 `[string[]]@(...)` へ統合する案（約 67% 削減）を提示（今回は最小差分復元のため任意）。
+- **確認根拠**: `scripts/common.ps1` L811-871、`design.md` L85-90
+
+### 設問4（§3-2）: AI 特有のアンチパターンの有無
+
+- **確認内容・回答**: ハードコード分岐・冗長な水増し等のアンチパターンなし。
+- **確認根拠**: `scripts/common.ps1` L811-871、`README.md` L286-293
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（`pg-reviewer` 担当は `checklist_apply_impl.md` §2〜§3 のみのため）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `New-RunArguments` 本体配列生成の宣言的簡潔化とスコープ外関連記述の将来追従（任意改善）
+
+- **内容**: `New-RunArguments` 本体の `.Add(...)` を配列式へ統合する案（任意）および `PRODUCTION_ENVIRONMENT.md` L70 の旧表記。
+- **重要度**: Suggestion
+- **対応方針**: 却下
+- **理由**: Group 3 は最小差分による安全な復元が主目的であり、機能・安全性に問題がないため現状維持とする。
+- **対応コミット**: 対応不要（将来の任意リファクタ候補）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: `qa-reviewer` 確認後、次グループへ
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 3 Cycle 1 (qa-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 3 (Task 3.1-3.2)
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_test.md, openspec/templates/checklist_apply_impl.md (§1 Adversarial QA)
+- **対象成果物**: `scripts/common.ps1`, `README.md`, `test/TagBasedVideoManager.Renamer.Tests/DeployScriptTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（checklist_apply_test §1）: トートロジー・形式的テストの告発
+
+- **確認内容・回答**: 期待値コピペなし。ただし `UT-PORT-02`（L719-738）が `runPwsh` の CLIXML ヘッダ `Version="1.1.0.1"` に含まれる `"1"` へ常時ヒットし形式的アサーション化している点を検出。
+- **確認根拠**: `DeployScriptTests.fs` L63-70, L719-738
+
+### 設問2（checklist_apply_test §2）: 甘いアサーション・無意味なモックの告発
+
+- **確認内容・回答**: `UT-PORT-02` の `ExitCode <> 0` 許容・CLIXML `"1"` 誤ヒット、`UT-PORT-03` の `README.md` 全文部分一致による既存行誤ヒットを指摘。
+- **確認根拠**: `DeployScriptTests.fs` L366-380, L719-738、`README.md` L180, L220-292
+
+### 設問3（checklist_apply_test §3）: ミューテーション思考（バグのすり抜け検証）
+
+- **確認内容・回答**: 5 パターンのミューテーション実験で、`ValidateRange` 削除（`MUT-D`）は Killed だったが、`ValidateRange(100,500)` / `ValidateRange(1,50000)` / `-Port` 改名 / `README` 新設セクション理由削除の 4 パターンが Survived であることを実測確認。
+- **確認根拠**: 一時スクラッチ `run_adv_qa.ps1` 実測結果、`DeployScriptTests.fs` L372-380, L719-738
+
+### 設問4（checklist_apply_test §4）: フレーキー要因の摘出
+
+- **確認内容・回答**: 固定 `Sleep`・共有状態なし。CLIXML 依存を `try/catch` による構造化出力へ改めることで環境非依存性を高められる。
+- **確認根拠**: `DeployScriptTests.fs` L366-380, L709-802
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+- **対象関数/モジュール**: `scripts/common.ps1`（`New-RunArguments` / `Resolve-WebPort`、計 41 ケース）
+- **破壊テストコード名**: 一時スクラッチ `run_adv_qa.ps1`（実行後削除済み・`LEFTOVER_TEMP=0`）
+- **実行コマンド**: `pwsh -NoProfile -NonInteractive -File $scriptPath ...`
+- **実行判定**: 堅牢性確認（Green / 落とせず）※実装バグ 0 件、ただしテスト側ミューテーション耐性不備（4/5 生存）を検出
+- **実行ログ要約**:
+
+```text
+Adversarial QA (scripts/common.ps1, 41 cases): 実装ガード全件確認 (境界外 5/5・型変換攻撃 11/11・多ロケール 4/4・Resolve-WebPort 16/16 すべて安全)
+Mutation QA (DeployScriptTests.fs): MUT-D Killed / MUT-A,B,C,E Survived
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `UT-PORT-02`（`DeployScriptTests.fs` L719-738）における CLIXML 起因のアサーション形骸化と `ExitCode <> 0` 素通り穴
+
+- **内容**: `r.ExitCode > 0` とした上で、`try/catch` で `FullyQualifiedErrorId`（`ParameterArgumentValidationError`）・`ParameterBindingValidationException`・CLIXML を含まない `Exception.Message` 本文（`0`/`-1` は `"1"`、`65536` は `"65535"`）を検証すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: ミューテーション耐性（`MUT-A/B/C` 殺害）を確保するため。
+- **対応コミット**: Group 3 Cycle 2 修正にて対応
+
+### 指摘2: `UT-PORT-03`（`DeployScriptTests.fs` L372-380）の `README.md` 全文部分一致による新設セクション理由削除すり抜け
+
+- **内容**: `README.md` から `#### ポート公開仕様とネットワーク上の注意` セクションを切り出し、その範囲内で `0.0.0.0:<Port>:5620`・`wslc`・WSL3・`deploy.sh`・`${PORT}:5620`・全インターフェース/据え置き理由・`LAN`・無認証・ファイアウォールを検証すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 新設運用注意セクションの退行検知（`MUT-E` 殺害）を確実にするため。
+- **対応コミット**: Group 3 Cycle 2 修正にて対応
+
+### 指摘3: `DeployScriptTests.fs` のテストケース ID 重複および `UT-RUN-ARGS` の `-p` 引数単一性確認不足
+
+- **内容**: `UT-PORT-02` のテスト名重複を区別し、`UT-RUN-ARGS` に `-p` が 1 回のみ出力されることを検証するアサーションを追加すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: トレーサビリティと出力配列構造保証のため。
+- **対応コミット**: Group 3 Cycle 2 修正にて対応
+
+### 指摘4: [HOLD-03] `PRODUCTION_ENVIRONMENT.md` L70 の旧ポート表記（`-p 5620:5620`）残存
+
+- **内容**: `PRODUCTION_ENVIRONMENT.md` L70 に旧表記 `-p 5620:5620` が残存している。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: `[HOLD-03]` 必須要件外の関連ドキュメントであるため保留タグを付与し、Archive 時に `handover.md` へ転記する。
+- **対応コミット**: Archive 時に `handover.md` へ転記（`[HOLD-03]`）
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし（Major 指摘 1〜2 解消後に `qa-reviewer` のみ Cycle 2 再レビュー）
+- **保留指摘（申し送り）**: [HOLD-03]
+- **解消済み保留タグ**: なし
+- **次のアクション**: 対応後再レビュー
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 3 Cycle 2 (qa-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 3 Cycle 2
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_test.md, openspec/templates/checklist_apply_impl.md (§1 Adversarial QA)
+- **対象成果物**: `test/TagBasedVideoManager.Renamer.Tests/DeployScriptTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（checklist_apply_test §1）: トートロジー・形式的テストの再検証
+
+- **確認内容・回答**: `UT-PORT-02 (New-RunArguments)` の `try/catch` 構造化出力化により CLIXML `"1"` 誤ヒットが完全に排除され、形式的テストなし。
+- **確認根拠**: `DeployScriptTests.fs` L735-776
+
+### 設問2（checklist_apply_test §2）: 甘いアサーションの再検証
+
+- **確認内容・回答**: `r.ExitCode = 42`・`ParameterArgumentValidationError`・`ParameterBindingValidationException`・`"Port"`・境界 `"1"`/`"65535"`、`UT-PORT-03` の新設セクション切り出し検証、`UT-RUN-ARGS` の `-p` 引数単一性確認がすべて強化されたことを確認した（対象 9 テスト 9/9 Pass）。
+- **確認根拠**: `DeployScriptTests.fs` L367-395, L724-776, L823-840
+
+### 設問3（checklist_apply_test §3）: ミューテーション思考（再実測）
+
+- **確認内容・回答**: `MUT-A`〜`MUT-I` の 9 パターンに対し **9/9 KILLED（生存 0）** を実測確認。
+- **確認根拠**: 一時スクラッチ `qa-g3c2-*` 実行結果
+
+### 設問4（checklist_apply_test §4）: フレーキー要因の再検証
+
+- **確認内容・回答**: `en-US` / `ja-JP` 両ロケールで 6/6 一致を確認、固定 `Sleep`・共有状態・現在時刻直参照 0 件。
+- **確認根拠**: `DeployScriptTests.fs` L735-776
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+- **対象関数/モジュール**: `scripts/common.ps1`, `README.md`, `DeployScriptTests.fs`
+- **破壊テストコード名**: 一時スクラッチ `qa-g3c2-*`（実行後削除済み・`LEFTOVER_TEMP=0`）
+- **実行コマンド**: `dotnet exec ...` および一時ミューテーション検証スクリプト
+- **実行判定**: 堅牢性確認（Green / 落とせず）
+- **実行ログ要約**:
+
+```text
+対象テスト: 9/9 Pass (拡張フィルタ 24/24 Pass)
+多ロケール検証 (en-US, ja-JP): 6/6 EXIT=42, OK=True
+Mutation QA: Total=9, KILLED=9, SURVIVED=0 (MUT-A〜MUT-I 全殺害)
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: [HOLD-03] `PRODUCTION_ENVIRONMENT.md` L70 の旧ポート表記（`-p 5620:5620`）残存（Cycle 1 より継続）
+
+- **内容**: `PRODUCTION_ENVIRONMENT.md` L70 の旧表記 `-p 5620:5620` は必須要件外のため保留申し送り維持。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: `[HOLD-03]` 必須要件外の関連ドキュメントであるため Archive 時に `handover.md` へ転記する。
+- **対応コミット**: Archive 時に `handover.md` へ転記（`[HOLD-03]`）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-03]
+- **解消済み保留タグ**: なし
+- **次のアクション**: 次グループへ

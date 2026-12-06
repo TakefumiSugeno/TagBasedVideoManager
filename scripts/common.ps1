@@ -814,6 +814,7 @@ function New-RunArguments {
         [Parameter(Mandatory = $true)]
         [string]$Name,
         [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 65535)]
         [int]$Port,
         [Parameter(Mandatory = $true)]
         [string[]]$VideoMountArgs,
@@ -834,7 +835,7 @@ function New-RunArguments {
     $argsList.Add("--name")
     $argsList.Add($Name)
     $argsList.Add("-p")
-    $argsList.Add("${Port}:5620")
+    $argsList.Add("0.0.0.0:${Port}:5620")
     if ($VideoMountArgs) {
         foreach ($arg in $VideoMountArgs) {
             $argsList.Add($arg)

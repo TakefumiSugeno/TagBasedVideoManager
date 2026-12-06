@@ -297,7 +297,7 @@ module WslPathConversionTests =
     let ``UT-PATH-04: すでに Linux/WSL パス形式なら変更しない`` (input: string) =
         convert input |> should equal input
 
-/// scripts/common.ps1 のポート関連 (UT-PORTCHECK-01/02, UT-PORT-01/02)
+/// scripts/common.ps1 のポート関連 (UT-PORTCHECK-01/02, UT-PORT-01/02/03)
 module PortHelperTests =
 
     /// 空きポートを取得する（一度リッスンして閉じる）
@@ -362,6 +362,37 @@ module PortHelperTests =
     let ``UT-PORT-02: 空・空白・null は既定 5620`` (value: string) =
         callCommon $"Write-Output ([string](Resolve-WebPort -PortValue {psStringOrNull value}))"
         |> should equal "5620"
+
+    [<Fact>]
+    let ``UT-PORT-03: Resolve-WebPort の範囲外・不正値フォールバック維持と README.md の 0.0.0.0・LAN 公開注意記載`` () =
+        for invalidPort in [ "0"; "-1"; "65536"; "abc"; "" ] do
+            callCommon $"Write-Output ([string](Resolve-WebPort -PortValue {psq invalidPort}))"
+            |> should equal "5620"
+
+        let readme = RepoLayout.readTextOrFail "README.md"
+        let headerMatch =
+            Regex.Match(readme, @"(?m)^####\s+ポート公開仕様とネットワーク上の注意\s*\r?$")
+        Assert.True(headerMatch.Success, "README.md に '#### ポート公開仕様とネットワーク上の注意' セクションが必要です")
+        let afterHeader = readme.Substring(headerMatch.Index + headerMatch.Length)
+        let nextSectionMatch = Regex.Match(afterHeader, @"(?m)^(?:#{1,4}\s|---)")
+        let sectionBody =
+            if nextSectionMatch.Success then
+                afterHeader.Substring(0, nextSectionMatch.Index)
+            else
+                afterHeader
+
+        sectionBody |> should contain "0.0.0.0:<Port>:5620"
+        sectionBody |> should contain "wslc"
+        Assert.True((sectionBody.Contains("WSL 3") || sectionBody.Contains("WSL3")), "セクション内に WSL 3 / WSL3 境界到達性の説明が必要です")
+        sectionBody |> should contain "deploy.sh"
+        sectionBody |> should contain "${PORT}:5620"
+        Assert.True(
+            (sectionBody.Contains("全インターフェース") || sectionBody.Contains("据え置き") || sectionBody.Contains("既定")),
+            "セクション内に Linux 全インターフェース公開 / 据え置き / 既定 の説明が必要です"
+        )
+        sectionBody |> should contain "LAN"
+        Assert.True((sectionBody.Contains("無認証") || sectionBody.Contains("認証なし")), "セクション内に無認証での露出リスク説明が必要です")
+        sectionBody |> should contain "ファイアウォール"
 
 /// scripts/common.ps1 のランタイム検出 (UT-RUN 系スクリプト版)
 module RuntimeNameScriptTests =
@@ -695,9 +726,54 @@ ConvertTo-Json -InputObject ([string[]]$args) -Compress
     [<InlineData(5620)>]
     [<InlineData(5621)>]
     [<InlineData(65535)>]
-    let ``UT-RUN-ARGS: ホストポートはコンテナ内 5620 へ ホスト:5620 の形式で公開する`` (port: int) =
+    let ``UT-RUN-ARGS: ホストポートはコンテナ内 5620 へ 0.0.0.0:ホスト:5620 の形式で公開する`` (port: int) =
         let args = build "tag-based-video-manager" port [ "-v"; "/v:/app/videos/v:ro" ] "/app/videos/v" "/d" false false false
-        hasPair "-p" $"{port}:5620" args |> should equal true
+        hasPair "-p" $"0.0.0.0:{port}:5620" args |> should equal true
+        args |> List.filter ((=) "-p") |> List.length |> should equal 1
+        args |> should contain "PORT=5620"
+
+    [<Theory>]
+    [<InlineData(0)>]
+    [<InlineData(-1)>]
+    [<InlineData(65536)>]
+    let ``UT-PORT-02 (New-RunArguments): 範囲外ポート (0, -1, 65536) を直接渡すと ValidateRange により例外送出し不正な -p 引数を生成しない`` (invalidPort: int) =
+        let common = RepoLayout.pathOf "scripts/common.ps1"
+        let script =
+            $"""
+. {psq common}
+try {{
+    $args = New-RunArguments -Name 'tag-based-video-manager' -Port {invalidPort} -VideoMountArgs @('-v', '/v:/app/videos/v:ro') -ContainerVideoDirs '/app/videos/v' -DataDir '/d'
+    ConvertTo-Json -InputObject ([string[]]$args) -Compress
+    exit 0
+}} catch {{
+    $msg = ($_.Exception.Message -replace "[\r\n]+", " ")
+    Write-Output ("ERR_TYPE=" + $_.Exception.GetType().FullName)
+    Write-Output ("ERR_ID=" + $_.FullyQualifiedErrorId)
+    Write-Output ("ERR_MSG=" + $msg)
+    exit 42
+}}
+"""
+        let r = runPwsh script
+        r.ExitCode |> should equal 42
+        Assert.False(r.StdOut.Contains(":5620"), $"範囲外ポート {invalidPort} で不正な -p 引数が生成されてはなりません: {r.StdOut}")
+        let lines =
+            r.StdOut.Split([| '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries)
+            |> Array.toList
+        let findField (prefix: string) =
+            lines
+            |> List.tryFind (fun l -> l.StartsWith(prefix, StringComparison.Ordinal))
+            |> Option.map (fun l -> l.Substring(prefix.Length))
+            |> Option.defaultValue ""
+        let errType = findField "ERR_TYPE="
+        let errId = findField "ERR_ID="
+        let errMsg = findField "ERR_MSG="
+        errId |> should contain "ParameterArgumentValidationError"
+        errType |> should contain "ParameterBindingValidationException"
+        errMsg |> should contain "Port"
+        if invalidPort <= 0 then
+            errMsg |> should contain "1"
+        else
+            errMsg |> should contain "65535"
 
     [<Fact>]
     let ``UT-RUN-ARGS: 動画は :ro、データは書き込み可でマウントする`` () =
@@ -753,7 +829,7 @@ ConvertTo-Json -InputObject ([string[]]$args) -Compress
         args.Head |> should equal "run"
         args |> should contain "-d"
         hasPair "--name" "tag-based-video-manager" args |> should equal true
-        hasPair "-p" "5620:5620" args |> should equal true
+        hasPair "-p" "0.0.0.0:5620:5620" args |> should equal true
         hasPair "-v" "/mnt/d/X:/app/videos/X:ro" args |> should equal true
         hasPair "-v" "/mnt/f/Y:/app/videos/Y:ro" args |> should equal true
         hasPair "-v" "/work/data:/app/data" args |> should equal true
