@@ -98,6 +98,13 @@ ROOT="$(cd "$TARGET_PATH" && pwd)"
 echo "=== OpenSpec Phase Gate Verification: [$GATE] ==="
 
 # --- ユーティリティ関数 -------------------------------------------------------
+STAT_FLAVOR=""
+if stat -c '%Y' "$ROOT" >/dev/null 2>&1; then
+    STAT_FLAVOR="gnu"
+elif stat -f '%m' "$ROOT" >/dev/null 2>&1; then
+    STAT_FLAVOR="bsd"
+fi
+
 trim_ws() {
     local s="$1"
     s="${s#"${s%%[![:space:]]*}"}"
@@ -107,10 +114,12 @@ trim_ws() {
 
 get_mtime_epoch() {
     local f="$1"
-    if stat -c '%Y' "$f" >/dev/null 2>&1; then
-        stat -c '%Y' "$f"
+    if [[ "$STAT_FLAVOR" == "gnu" ]]; then
+        stat -c '%Y' "$f" 2>/dev/null
+    elif [[ "$STAT_FLAVOR" == "bsd" ]]; then
+        stat -f '%m' "$f" 2>/dev/null
     else
-        stat -f '%m' "$f"
+        return 1
     fi
 }
 
@@ -191,42 +200,79 @@ strip_comments_and_fences_file() {
 
 EV_IS_INVALID=0
 EV_ERROR_MSG=""
-EV_REL=""
-EV_FULL=""
-EV_IS_INSIDE=1
-EV_EXCLUDE_REL=""
-EV_EXCLUDE_PREFIX=""
+EV_IS_EXPLICIT=0
+EV_RELS=()
+EV_FULLS=()
+EV_EXCLUDE_RELS=()
+EV_EXCLUDE_PREFIXES=()
 
-resolve_evidence_dir() {
+add_evidence_root() {
+    local rel="$1"
+    local full="$2"
+    rel="${rel//\\//}"
+    while [[ "$rel" != "/" && "$rel" == */ ]]; do
+        rel="${rel%/}"
+    done
+    [[ -z "$rel" ]] && rel="."
+    local ex_rel=""
+    local ex_prefix=""
+    if [[ "$rel" != "." ]]; then
+        ex_rel="$rel"
+        ex_prefix="$rel/"
+    fi
+    EV_RELS+=("$rel")
+    EV_FULLS+=("$full")
+    EV_EXCLUDE_RELS+=("$ex_rel")
+    EV_EXCLUDE_PREFIXES+=("$ex_prefix")
+}
+
+resolve_evidence_dirs() {
     local requested
     requested="$(trim_ws "$EVIDENCE_DIR")"
     local ev_placeholder="{{"'EVIDENCE_DIR}}'
     EV_IS_INVALID=0
     EV_ERROR_MSG=""
+    EV_IS_EXPLICIT=0
+    EV_RELS=()
+    EV_FULLS=()
+    EV_EXCLUDE_RELS=()
+    EV_EXCLUDE_PREFIXES=()
 
     if [[ -z "$requested" || "$requested" == "$ev_placeholder" ]]; then
         if [[ -d "$ROOT/test-results" ]]; then
-            EV_REL="test-results"
-        elif [[ -d "$ROOT/test/TestResults" ]]; then
-            EV_REL="test/TestResults"
-        else
-            EV_REL="test-results"
+            add_evidence_root "test-results" "$ROOT/test-results"
+            return
         fi
-        EV_FULL="$ROOT/$EV_REL"
-        EV_IS_INSIDE=1
-        EV_EXCLUDE_REL="$EV_REL"
-        EV_EXCLUDE_PREFIX="$EV_REL/"
+
+        local -a raw_rels=()
+        if [[ -d "$ROOT/test/TestResults" ]]; then
+            raw_rels+=("test/TestResults")
+        fi
+        if [[ -d "$ROOT/test" ]]; then
+            local sub
+            for sub in "$ROOT/test"/*/; do
+                [[ -d "${sub}TestResults" ]] || continue
+                local bname
+                bname="$(basename "${sub%/}")"
+                raw_rels+=("test/${bname}/TestResults")
+            done
+        fi
+
+        if [[ "${#raw_rels[@]}" -gt 0 ]]; then
+            local sorted_line
+            while IFS= read -r sorted_line; do
+                [[ -z "$sorted_line" ]] && continue
+                add_evidence_root "$sorted_line" "$ROOT/$sorted_line"
+            done < <(printf '%s\n' "${raw_rels[@]}" | LC_ALL=C sort -u)
+        fi
         return
     fi
+
+    EV_IS_EXPLICIT=1
 
     if [[ "$requested" =~ (^|[/\\])\.\.([/\\]|$) ]]; then
         EV_IS_INVALID=1
         EV_ERROR_MSG="不正な --evidence-dir 指定です（'..' を含むパス参照は許可されていません）: $requested"
-        EV_REL="$requested"
-        EV_FULL=""
-        EV_IS_INSIDE=0
-        EV_EXCLUDE_REL=""
-        EV_EXCLUDE_PREFIX=""
         return
     fi
 
@@ -240,55 +286,50 @@ resolve_evidence_dir() {
     [[ -z "$norm" ]] && norm="."
 
     if [[ "$norm" == /* || "$norm" =~ ^[A-Za-z]:/ ]]; then
+        local ev_full
         if [[ -d "$norm" ]]; then
-            EV_FULL="$(cd "$norm" && pwd)"
+            ev_full="$(cd "$norm" && pwd)"
         else
-            EV_FULL="$norm"
+            ev_full="$norm"
         fi
         local root_slash="${ROOT%/}/"
-        if [[ "$EV_FULL" == "$ROOT" ]]; then
-            EV_REL="."
-            EV_IS_INSIDE=1
-            EV_EXCLUDE_REL=""
-            EV_EXCLUDE_PREFIX=""
-        elif [[ "$EV_FULL" == "$root_slash"* ]]; then
-            EV_REL="${EV_FULL#"$root_slash"}"
-            EV_IS_INSIDE=1
-            EV_EXCLUDE_REL="$EV_REL"
-            EV_EXCLUDE_PREFIX="$EV_REL/"
+        if [[ "$ev_full" == "$ROOT" ]]; then
+            add_evidence_root "." "$ev_full"
+        elif [[ "$ev_full" == "$root_slash"* ]]; then
+            local ev_rel="${ev_full#"$root_slash"}"
+            add_evidence_root "$ev_rel" "$ev_full"
         else
             EV_IS_INVALID=1
             EV_ERROR_MSG="不正な --evidence-dir 指定です（プロジェクトルート外への参照は許可されていません）: $requested"
-            EV_REL="$norm"
-            EV_IS_INSIDE=0
-            EV_EXCLUDE_REL=""
-            EV_EXCLUDE_PREFIX=""
         fi
     else
-        EV_REL="$norm"
-        EV_FULL="$ROOT/$norm"
-        EV_IS_INSIDE=1
-        if [[ "$norm" == "." ]]; then
-            EV_EXCLUDE_REL=""
-            EV_EXCLUDE_PREFIX=""
-        else
-            EV_EXCLUDE_REL="$norm"
-            EV_EXCLUDE_PREFIX="$norm/"
-        fi
+        add_evidence_root "$norm" "$ROOT/$norm"
     fi
 }
 
 # --- Gate 0: Git ブランチ安全チェック -----------------------------------------
 if [[ "$SKIP_GIT_CHECK" -eq 0 && -e "$ROOT/.git" ]]; then
-    BRANCH="$(git -C "$ROOT" branch --show-current 2>/dev/null | tr -d '\r' || true)"
-    if [[ -z "$BRANCH" ]]; then
-        fail "Git ブランチを特定できません（Detached HEAD の可能性があります）"
-    elif [[ "$BRANCH" == "main" || "$BRANCH" == "master" || "$BRANCH" == "develop" || "$BRANCH" == "$BASE_BRANCH" ]]; then
-        fail "ベースブランチ '$BRANCH' 上で直接作業しています。feature/<name> または fix/<name> ブランチへ切り替えてください"
-    elif [[ ! "$BRANCH" =~ ^(feature|fix|refactor|chore)/.+ ]]; then
-        warn "ブランチ名 '$BRANCH' が標準規約（feature/*, fix/*, refactor/*, chore/*）に従っていません"
+    ensure_tmp_dir
+    TMP_BR_OUT="$TMP_DIR/git_branch.out"
+    TMP_BR_ERR="$TMP_DIR/git_branch.err"
+    br_rc=0
+    git -C "$ROOT" branch --show-current >"$TMP_BR_OUT" 2>"$TMP_BR_ERR" || br_rc=$?
+    if [[ "$br_rc" -ne 0 ]]; then
+        br_err="$(tr '\r\n' '  ' < "$TMP_BR_ERR")"
+        br_err="$(trim_ws "$br_err")"
+        fail "git branch --show-current の実行に失敗しました（終了コード: ${br_rc}）: ${br_err}"
     else
-        pass "トピックブランチ確認: $BRANCH"
+        BRANCH="$(tr -d '\r\n' < "$TMP_BR_OUT")"
+        BRANCH="$(trim_ws "$BRANCH")"
+        if [[ -z "$BRANCH" ]]; then
+            fail "Git ブランチを特定できません（Detached HEAD の可能性があります）"
+        elif [[ "$BRANCH" == "main" || "$BRANCH" == "master" || "$BRANCH" == "develop" || "$BRANCH" == "$BASE_BRANCH" ]]; then
+            fail "ベースブランチ '$BRANCH' 上で直接作業しています。feature/<name> または fix/<name> ブランチへ切り替えてください"
+        elif [[ ! "$BRANCH" =~ ^(feature|fix|refactor|chore)/.+ ]]; then
+            warn "ブランチ名 '$BRANCH' が標準規約（feature/*, fix/*, refactor/*, chore/*）に従っていません"
+        else
+            pass "トピックブランチ確認: $BRANCH"
+        fi
     fi
 fi
 
@@ -315,15 +356,20 @@ fi
 
 # --- 適用規模レベル（L1/L2/L3）と skip_specs の解決 --------------------------
 OPENSPEC_YAML="$CHANGE_DIR/.openspec.yaml"
+OPENSPEC_YAML_TEXT=""
+if [[ -f "$OPENSPEC_YAML" ]]; then
+    OPENSPEC_YAML_TEXT="$(LC_ALL=C awk 'BEGIN{bom=sprintf("%c%c%c",239,187,191)} {if(NR==1 && substr($0,1,3)==bom) $0=substr($0,4); gsub(/\r/,"",$0); print}' "$OPENSPEC_YAML")"
+fi
+
 SKIP_SPECS="False"
-if [[ -f "$OPENSPEC_YAML" ]] && grep -Eq '^[[:space:]]*skip_specs:[[:space:]]*true([[:space:]]|$)' "$OPENSPEC_YAML"; then
+if [[ -n "$OPENSPEC_YAML_TEXT" ]] && printf '%s\n' "$OPENSPEC_YAML_TEXT" | grep -Eq '^[[:space:]]*skip_specs:[[:space:]]*true([[:space:]]|$)'; then
     SKIP_SPECS="True"
 fi
 
 PROPOSAL_PATH="$CHANGE_DIR/proposal.md"
 if [[ -z "$LEVEL" ]]; then
-    if [[ -f "$OPENSPEC_YAML" ]]; then
-        DETECTED="$(sed -nE 's/^[[:space:]]*level:[[:space:]]*(L[123]).*/\1/p' "$OPENSPEC_YAML" | tr -d '\r' | head -n 1)"
+    if [[ -n "$OPENSPEC_YAML_TEXT" ]]; then
+        DETECTED="$(printf '%s\n' "$OPENSPEC_YAML_TEXT" | sed -nE 's/^[[:space:]]*(x-)?level:[[:space:]]*["'\'']?(L[123])["'\'']?([[:space:]]|#|$).*$/\2/p' | head -n 1)"
         [[ -n "$DETECTED" ]] && LEVEL="$DETECTED"
     fi
     if [[ -z "$LEVEL" && -f "$PROPOSAL_PATH" ]]; then
@@ -675,13 +721,21 @@ if [[ "$GATE" == "propose" || "$GATE" == "archive" ]]; then
 
     if [[ "$SKIP_SPECS" == "False" ]]; then
         SPEC_COUNT=0
+        SPEC_FIND_FAILED=0
         if [[ -d "$CHANGE_DIR/specs" ]]; then
-            SPEC_COUNT="$(find "$CHANGE_DIR/specs" -type f -name 'spec.md' | wc -l | tr -d ' ')"
+            if ! SPEC_LIST="$(find "$CHANGE_DIR/specs" -type f -name 'spec.md' 2>&1)"; then
+                fail "specs/**/spec.md の探索（find）に失敗しました: ${SPEC_LIST}"
+                SPEC_FIND_FAILED=1
+            elif [[ -n "$SPEC_LIST" ]]; then
+                SPEC_COUNT="$(printf '%s\n' "$SPEC_LIST" | wc -l | tr -d ' ')"
+            fi
         fi
-        if [[ "$SPEC_COUNT" -eq 0 ]]; then
-            fail "specs/**/spec.md が存在しません（仕様変更がない場合は .openspec.yaml に 'skip_specs: true' を設定してください）"
-        else
-            pass "デルタ仕様確認: ${SPEC_COUNT} ファイル"
+        if [[ "$SPEC_FIND_FAILED" -eq 0 ]]; then
+            if [[ "$SPEC_COUNT" -eq 0 ]]; then
+                fail "specs/**/spec.md が存在しません（仕様変更がない場合は .openspec.yaml に 'skip_specs: true' を設定してください）"
+            else
+                pass "デルタ仕様確認: ${SPEC_COUNT} ファイル"
+            fi
         fi
     fi
 
@@ -705,30 +759,69 @@ if [[ "$GATE" == "apply" || "$GATE" == "archive" ]]; then
         assert_reviews_valid "Apply"
     fi
 
+    ensure_tmp_dir
     SKIPPED_FILES=()
+    TEST_FIND_FAILED=0
     for td in "$ROOT/test" "$ROOT/tests"; do
         [[ -d "$td" ]] || continue
+        TMP_TEST_LIST="$TMP_DIR/skip_scan.bin"
+        TMP_TEST_ERR="$TMP_DIR/skip_scan.err"
+        if ! find "$td" -type d \( -name 'node_modules' -o -name 'bin' -o -name 'obj' -o -name 'TestResults' -o -name '.git' \) -prune -o -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.fs' -o -name '*.cs' -o -name '*.py' -o -name '*.ps1' -o -name '*.sh' \) -print0 >"$TMP_TEST_LIST" 2>"$TMP_TEST_ERR"; then
+            tfind_err="$(tr '\r\n' '  ' < "$TMP_TEST_ERR")"
+            fail "テストファイル探索（find）に失敗しました (${td}): ${tfind_err}"
+            TEST_FIND_FAILED=1
+            continue
+        fi
         while IFS= read -r -d '' f; do
             if grep -Eq '\b(it|test|describe)\.skip[[:space:]]*\(|\b(xit|xdescribe|xtest)[[:space:]]*\(|\[(Fact|Theory)[[:space:]]*\([^]]*Skip[[:space:]]*=|^[[:space:]]*It[[:space:]]+["'\''].+["'\''][[:space:]]+-Skip\b' "$f"; then
                 REL="${f#"$ROOT"/}"
                 SKIPPED_FILES+=("$REL")
             fi
-        done < <(find "$td" -type d \( -name 'node_modules' -o -name 'bin' -o -name 'obj' -o -name 'TestResults' -o -name '.git' \) -prune -o -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.fs' -o -name '*.cs' -o -name '*.py' -o -name '*.ps1' -o -name '*.sh' \) -print0)
+        done < "$TMP_TEST_LIST"
     done
 
-    if [[ "${#SKIPPED_FILES[@]}" -gt 0 ]]; then
-        JOINED="$(IFS=', '; echo "${SKIPPED_FILES[*]}")"
-        fail "Skip / Ignore 状態のテストが放置されています: $JOINED"
-    else
-        pass "Skip / Ignore テスト放置なし"
+    if [[ "$TEST_FIND_FAILED" -eq 0 ]]; then
+        if [[ "${#SKIPPED_FILES[@]}" -gt 0 ]]; then
+            JOINED="$(IFS=', '; echo "${SKIPPED_FILES[*]}")"
+            fail "Skip / Ignore 状態のテストが放置されています: $JOINED"
+        else
+            pass "Skip / Ignore テスト放置なし"
+        fi
     fi
 fi
 
 # --- Gate 3: Archive ゲート（Definition of Done） -----------------------------
+MTP_RECOVERY_HINT="回復コマンド: pwsh ./test/TagBasedVideoManager.Tests/run_tests_with_coverage.ps1 / pwsh ./test/TagBasedVideoManager.Renamer.Tests/run_tests_with_coverage.ps1 / dotnet test --project <test.fsproj> -- --results-directory <TestResults/TestRun_ts> --report-xunit-trx"
+
+get_run_root() {
+    local rel="$1"
+    rel="${rel#./}"
+    rel="${rel#/}"
+    if [[ "$rel" != */* ]]; then
+        printf '.'
+        return
+    fi
+    local dir_part="${rel%/*}"
+    local IFS='/'
+    local -a segs
+    read -r -a segs <<< "$dir_part"
+    local acc=""
+    local seg
+    for seg in "${segs[@]}"; do
+        acc="${acc:+$acc/}$seg"
+        if [[ "$seg" =~ ^TestRun_[^/]+$ ]]; then
+            printf '%s' "$acc"
+            return
+        fi
+    done
+    printf '%s' "$dir_part"
+}
+
 inspect_test_xml() {
     local xml_file="$1"
-    LC_ALL=C awk '
-    function scan_tag_end(str, start_pos,    i, n, ch, q) {
+    local is_trx_ext="$2"
+    LC_ALL=C awk -v is_trx_ext="$is_trx_ext" '
+    function scan_tag_end_chunk(str, start_pos,    i, n, ch, q) {
         n = length(str)
         q = ""
         for (i = start_pos; i <= n; i++) {
@@ -745,7 +838,8 @@ inspect_test_xml() {
         }
         return 0
     }
-    function parse_test_attrs(attr_str,    pos, n, start, aname, aval, q) {
+    function parse_attrs(attr_str, kv,    pos, n, start, aname, aval, q) {
+        delete kv
         n = length(attr_str)
         pos = 1
         while (pos <= n) {
@@ -770,108 +864,280 @@ inspect_test_xml() {
             while (pos <= n && substr(attr_str, pos, 1) != q) pos++
             aval = substr(attr_str, start, pos - start)
             if (pos <= n) pos++
-
-            if (aname == "tests" || aname == "total") {
-                if (aval ~ /^[0-9]+$/) total_tests += (aval + 0)
-            } else if (aname == "failures" || aname == "errors" || aname == "failed") {
-                if (aval ~ /^[1-9][0-9]*$/) {
-                    fail_details = (fail_details == "" ? aname "=" aval : fail_details ", " aname "=" aval)
+            kv[aname] = aval
+        }
+    }
+    function check_nonneg_int(kv, key, tag_label,    raw) {
+        if (!(key in kv)) return -1
+        raw = kv[key]
+        gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", raw)
+        if (raw ~ /^-/) {
+            has_negative_attr = 1
+            if (negative_attr_detail == "") {
+                negative_attr_detail = tag_label "." key "=" raw
+            }
+            return -2
+        }
+        if (raw ~ /^[0-9]+$/) return (raw + 0)
+        return -1
+    }
+    function join_lines(arr, count,    step, i, j) {
+        if (count <= 0) return ""
+        step = 1
+        while (step < count) {
+            for (i = 1; i <= count; i += step * 2) {
+                j = i + step
+                if (j <= count) {
+                    arr[i] = arr[i] "\n" arr[j]
+                    delete arr[j]
                 }
             }
+            step *= 2
         }
+        return arr[1]
     }
     BEGIN {
         utf8_bom = sprintf("%c%c%c", 239, 187, 191)
-        buf = ""
+        n_lines = 0
     }
     {
         if (NR == 1 && substr($0, 1, 3) == utf8_bom) {
             $0 = substr($0, 4)
         }
         gsub(/\r/, "", $0)
-        buf = (buf == "" ? $0 : buf " " $0)
+        lines[++n_lines] = $0
     }
     END {
-        s = buf
-        depth = 0
+        buf = join_lines(lines, n_lines)
+        tmp = buf
+        gsub(/[ \t\r\n]/, "", tmp)
+        if (tmp == "") {
+            print "STATUS=BROKEN"
+            print "BROKEN_REASON=EMPTY"
+            exit
+        }
+
+        n_chunks = split(buf, chunks, "<")
         broken = 0
+        if (chunks[1] ~ /[^ \t\r\n]/) {
+            broken = 1
+        }
+
+        depth = 0
+        root_count = 0
+        in_comment = 0
+        in_cdata = 0
+
         has_test_tag = 0
         total_tests = 0
         fail_details = ""
 
-        while (length(s) > 0) {
-            lt = index(s, "<")
-            if (lt == 0) break
-            s = substr(s, lt)
+        has_testrun = 0
+        has_counters = 0
+        has_negative_attr = 0
+        negative_attr_detail = ""
+        c_total = 0; c_executed = 0; c_passed = 0; c_failed = 0
+        c_error = 0; c_timeout = 0; c_aborted = 0; c_inconclusive = 0; c_not_executed = 0
+        any_has_executed = 0
+        rs_outcome = ""
+        rs_bad_outcome = ""
+        failed_test_count = 0
+        failed_tests = ""
 
-            if (substr(s, 1, 4) == "<!--") {
-                ed = index(s, "-->")
-                if (ed == 0) { broken = 1; break }
-                s = substr(s, ed + 3)
+        for (ci = 2; ci <= n_chunks && !broken; ci++) {
+            c = chunks[ci]
+            if (in_comment) {
+                ed = index(c, "-->")
+                if (ed > 0) {
+                    in_comment = 0
+                    if (depth == 0 && substr(c, ed + 3) ~ /[^ \t\r\n]/) {
+                        broken = 1
+                        break
+                    }
+                }
                 continue
             }
-            if (substr(s, 1, 9) == "<![CDATA[") {
-                ed = index(s, "]]>")
-                if (ed == 0) { broken = 1; break }
-                s = substr(s, ed + 3)
-                continue
-            }
-            if (substr(s, 1, 2) == "<?") {
-                ed = index(s, "?>")
-                if (ed == 0) { broken = 1; break }
-                s = substr(s, ed + 2)
-                continue
-            }
-            if (substr(s, 1, 2) == "<!") {
-                ed = scan_tag_end(s, 3)
-                if (ed == 0) { broken = 1; break }
-                s = substr(s, ed + 1)
+            if (in_cdata) {
+                ed = index(c, "]]>")
+                if (ed > 0) in_cdata = 0
                 continue
             }
 
-            gt = scan_tag_end(s, 2)
+            if (substr(c, 1, 3) == "!--") {
+                rest = substr(c, 4)
+                ed = index(rest, "-->")
+                if (ed == 0) {
+                    in_comment = 1
+                } else if (depth == 0 && substr(rest, ed + 3) ~ /[^ \t\r\n]/) {
+                    broken = 1
+                    break
+                }
+                continue
+            }
+            if (substr(c, 1, 8) == "![CDATA[") {
+                if (depth == 0) { broken = 1; break }
+                rest = substr(c, 9)
+                ed = index(rest, "]]>")
+                if (ed == 0) in_cdata = 1
+                continue
+            }
+            if (substr(c, 1, 1) == "?") {
+                ed = index(c, "?>")
+                if (ed == 0) { broken = 1; break }
+                if (depth == 0 && substr(c, ed + 2) ~ /[^ \t\r\n]/) {
+                    broken = 1
+                    break
+                }
+                continue
+            }
+            if (substr(c, 1, 1) == "!") {
+                ed = scan_tag_end_chunk(c, 2)
+                if (ed == 0) { broken = 1; break }
+                if (depth == 0 && substr(c, ed + 1) ~ /[^ \t\r\n]/) {
+                    broken = 1
+                    break
+                }
+                continue
+            }
+
+            gt = scan_tag_end_chunk(c, 1)
             if (gt == 0) { broken = 1; break }
-            tag = substr(s, 1, gt)
-            s = substr(s, gt + 1)
+            tag_body = substr(c, 1, gt - 1)
 
-            if (substr(tag, 1, 2) == "</") {
-                tname = substr(tag, 3, length(tag) - 3)
+            if (substr(tag_body, 1, 1) == "/") {
+                tname = substr(tag_body, 2)
                 gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", tname)
                 if (depth <= 0 || stack[depth] != tname) {
                     broken = 1
                     break
                 }
                 depth--
+                if (depth == 0 && substr(c, gt + 1) ~ /[^ \t\r\n]/) {
+                    broken = 1
+                    break
+                }
                 continue
             }
 
-            is_self = (substr(tag, length(tag) - 1, 2) == "/>")
-            inner = substr(tag, 2, length(tag) - (is_self ? 3 : 2))
+            is_self = (length(tag_body) >= 1 && substr(tag_body, length(tag_body), 1) == "/")
+            inner = (is_self ? substr(tag_body, 1, length(tag_body) - 1) : tag_body)
             tname = inner
             sub(/[ \t\r\n].*$/, "", tname)
-            if (tname == "") { broken = 1; break }
+            if (tname == "" || tname !~ /^[A-Za-z_][A-Za-z0-9_.:-]*$/) {
+                broken = 1
+                break
+            }
 
+            if (depth == 0) root_count++
             if (!is_self) {
                 depth++
                 stack[depth] = tname
+            } else if (depth == 0 && substr(c, gt + 1) ~ /[^ \t\r\n]/) {
+                broken = 1
+                break
             }
 
-            if (tname ~ /^(testsuites?|test-run|test-results)$/) {
+            local_name = tname
+            sub(/^.*:/, "", local_name)
+            lname = tolower(local_name)
+            attr_part = substr(inner, length(tname) + 1)
+
+            if (lname == "testrun") {
+                has_testrun = 1
+            } else if (lname == "resultsummary") {
+                parse_attrs(attr_part, kv)
+                if ("outcome" in kv) {
+                    aval = kv["outcome"]
+                    gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", aval)
+                    if (aval != "") {
+                        rs_outcome = aval
+                        if (tolower(aval) != "completed" && tolower(aval) != "passed") {
+                            rs_bad_outcome = aval
+                        }
+                    }
+                }
+            } else if (lname == "counters") {
+                has_counters = 1
+                parse_attrs(attr_part, kv)
+                val_tot = check_nonneg_int(kv, "total", local_name)
+                val_exec = check_nonneg_int(kv, "executed", local_name)
+                if (val_tot >= 0) c_total += val_tot
+                else if (val_exec >= 0) c_total += val_exec
+                if (val_exec >= 0) {
+                    any_has_executed = 1
+                    c_executed += val_exec
+                }
+                v = check_nonneg_int(kv, "passed", local_name); if (v >= 0) c_passed += v
+                v = check_nonneg_int(kv, "failed", local_name); if (v >= 0) c_failed += v
+                v = check_nonneg_int(kv, "error", local_name); if (v >= 0) c_error += v
+                v = check_nonneg_int(kv, "timeout", local_name); if (v >= 0) c_timeout += v
+                v = check_nonneg_int(kv, "aborted", local_name); if (v >= 0) c_aborted += v
+                v = check_nonneg_int(kv, "inconclusive", local_name); if (v >= 0) c_inconclusive += v
+                v = check_nonneg_int(kv, "notExecuted", local_name); if (v >= 0) c_not_executed += v
+            } else if (lname == "unittestresult") {
+                parse_attrs(attr_part, kv)
+                u_out = ("outcome" in kv ? kv["outcome"] : "")
+                gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", u_out)
+                u_name = ("testName" in kv ? kv["testName"] : "")
+                gsub(/[\r\n]+/, " ", u_name)
+                gsub(/^[ \t]+|[ \t]+$/, "", u_name)
+                if (tolower(u_out) == "failed" && u_name != "" && failed_test_count < 5) {
+                    failed_test_count++
+                    failed_tests = (failed_tests == "" ? u_name : failed_tests ", " u_name)
+                }
+            } else if (lname ~ /^(testsuites?|test-run|test-results)$/) {
                 has_test_tag = 1
-                attr_part = substr(inner, length(tname) + 1)
-                parse_test_attrs(attr_part)
+                parse_attrs(attr_part, kv)
+                v = check_nonneg_int(kv, "tests", local_name); if (v >= 0) total_tests += v
+                v = check_nonneg_int(kv, "total", local_name); if (v >= 0) total_tests += v
+                for (fi = 1; fi <= 3; fi++) {
+                    fk = (fi == 1 ? "failures" : (fi == 2 ? "errors" : "failed"))
+                    v = check_nonneg_int(kv, fk, local_name)
+                    if (v > 0) {
+                        fail_details = (fail_details == "" ? fk "=" v : fail_details ", " fk "=" v)
+                    }
+                }
             }
         }
 
-        if (depth != 0) broken = 1
-        if (!has_test_tag) {
-            print "STATUS=SKIP"
-        } else if (broken) {
+        if (depth != 0 || in_comment || in_cdata || root_count != 1) broken = 1
+
+        if (broken) {
             print "STATUS=BROKEN"
-        } else {
-            print "STATUS=OK"
+            print "BROKEN_REASON=SYNTAX"
+        } else if (has_negative_attr) {
+            print "STATUS=BROKEN"
+            print "BROKEN_REASON=NEGATIVE_ATTR"
+            print "BROKEN_DETAIL=" negative_attr_detail
+        } else if (has_testrun) {
+            if (!has_counters) {
+                print "STATUS=BROKEN"
+                print "BROKEN_REASON=MISSING_COUNTERS"
+            } else {
+                print "STATUS=TRX_OK"
+                print "TOTAL=" c_total
+                print "HAS_EXECUTED=" any_has_executed
+                print "EXECUTED=" c_executed
+                print "PASSED=" c_passed
+                print "FAILED=" c_failed
+                print "ERROR=" c_error
+                print "TIMEOUT=" c_timeout
+                print "ABORTED=" c_aborted
+                print "INCONCLUSIVE=" c_inconclusive
+                print "NOT_EXECUTED=" c_not_executed
+                print "OUTCOME=" rs_outcome
+                print "BAD_OUTCOME=" rs_bad_outcome
+                print "FAILED_TESTS=" failed_tests
+            }
+        } else if (is_trx_ext == 1) {
+            print "STATUS=BROKEN"
+            print "BROKEN_REASON=MISSING_TESTRUN"
+        } else if (has_test_tag) {
+            print "STATUS=XML_OK"
             print "TOTAL=" total_tests
             print "FAILS=" fail_details
+        } else {
+            print "STATUS=SKIP"
         }
     }' "$xml_file"
 }
@@ -945,83 +1211,324 @@ if [[ "$GATE" == "archive" ]]; then
         fi
     fi
 
-    # テスト結果 XML 検証 & 鮮度比較
-    resolve_evidence_dir
-    VALID_XML_COUNT=0
-    OLDEST_XML_MTIME=""
-    OLDEST_XML_REL=""
+    # テスト結果 XML / TRX 検証（ラン単位集約・複数 TestResults 自動解決・鮮度比較）
+    resolve_evidence_dirs
+    ROOT_SLASH="${ROOT%/}/"
+    ensure_tmp_dir
+
+    is_excluded_by_ev_roots() {
+        local rel="$1"
+        local low_rel
+        low_rel="$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')"
+        local i er_low ep_low
+        for (( i = 0; i < ${#EV_RELS[@]}; i++ )); do
+            er_low="$(printf '%s' "${EV_EXCLUDE_RELS[$i]}" | tr '[:upper:]' '[:lower:]')"
+            ep_low="$(printf '%s' "${EV_EXCLUDE_PREFIXES[$i]}" | tr '[:upper:]' '[:lower:]')"
+            if [[ -n "$ep_low" && ( "$low_rel" == "$er_low" || "$low_rel" == "$ep_low"* ) ]]; then
+                return 0
+            fi
+        done
+        return 1
+    }
+
+    is_testresults_path() {
+        local rel="$1"
+        local low_rel
+        low_rel="$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$low_rel" == "testresults" || "$low_rel" == testresults/* || "$low_rel" == */testresults || "$low_rel" == */testresults/* ]]; then
+            return 0
+        fi
+        return 1
+    }
 
     if [[ "$EV_IS_INVALID" -eq 1 ]]; then
         fail "$EV_ERROR_MSG"
-    elif [[ ! -d "$EV_FULL" ]]; then
-        fail "テストエビデンスディレクトリが存在しません: ${EV_REL}（テストを実行して XML レポートを出力してください。例: pwsh -NoProfile -Command 'Invoke-Pester ...' / npm test / pytest --junitxml=...）"
+    elif [[ "${#EV_RELS[@]}" -eq 0 ]]; then
+        fail "テストエビデンスディレクトリが見つかりません（test-results, test/TestResults, test/*/TestResults のいずれも不在です）。テストを実行して結果を出力してください。${MTP_RECOVERY_HINT}"
+    elif [[ "$EV_IS_EXPLICIT" -eq 1 && ! -d "${EV_FULLS[0]}" ]]; then
+        fail "テストエビデンスディレクトリが存在しません: ${EV_RELS[0]}（テストを実行して XML / TRX レポートを出力してください。${MTP_RECOVERY_HINT}）"
     else
-        HAS_EMPTY_OR_BROKEN_XML=0
-        ROOT_SLASH="${ROOT%/}/"
-        ensure_tmp_dir
-        TMP_XML_LIST="$TMP_DIR/xml_list.bin"
-        find "$EV_FULL" -type f -name '*.xml' -print0 > "$TMP_XML_LIST"
-
-        while IFS= read -r -d '' xf; do
-            if [[ "$xf" == "$ROOT_SLASH"* ]]; then
-                rel_xml="${xf#"$ROOT_SLASH"}"
-            else
-                rel_xml="$(basename "$xf")"
+        ACTIVE_EV_RELS=()
+        ACTIVE_EV_FULLS=()
+        for (( i = 0; i < ${#EV_RELS[@]}; i++ )); do
+            if [[ -d "${EV_FULLS[$i]}" ]]; then
+                ACTIVE_EV_RELS+=("${EV_RELS[$i]}")
+                ACTIVE_EV_FULLS+=("${EV_FULLS[$i]}")
             fi
+        done
 
-            if [[ ! -s "$xf" ]]; then
-                fail "テスト結果 XML が空（0 バイト）です: ${rel_xml}（空ファイルを削除し、テストを再実行してください: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-                HAS_EMPTY_OR_BROKEN_XML=1
+        ACTIVE_ROOT_LIST=""
+        for (( i = 0; i < ${#ACTIVE_EV_RELS[@]}; i++ )); do
+            ACTIVE_ROOT_LIST="${ACTIVE_ROOT_LIST:+${ACTIVE_ROOT_LIST}, }${ACTIVE_EV_RELS[$i]}"
+        done
+        echo "  [INFO] 対象エビデンスルート (${#ACTIVE_EV_RELS[@]} 件): ${ACTIVE_ROOT_LIST}"
+
+        NEXT_CAND_ID=0
+        NON_EMPTY_ROOT_INDICES=()
+        R_CAND_COUNT=()
+        R_SKIP_XML_COUNT=()
+        R_PAST_RUNS_COUNT=()
+        R_LATEST_RR=()
+        R_LATEST_MAX=()
+        R_LATEST_MIN=()
+        R_LATEST_TRIGGER=()
+        R_LATEST_OLDEST=()
+        R_LATEST_CIDS=()
+
+        EV_FIND_FAILED=0
+        for (( ridx = 0; ridx < ${#ACTIVE_EV_RELS[@]}; ridx++ )); do
+            ev_rel="${ACTIVE_EV_RELS[$ridx]}"
+            ev_full="${ACTIVE_EV_FULLS[$ridx]}"
+            ev_slash="${ev_full%/}/"
+
+            TMP_EV_LIST="$TMP_DIR/ev_files_${ridx}.bin"
+            TMP_EV_ERR="$TMP_DIR/ev_find_${ridx}.err"
+            if ! find "$ev_full" -type f \( -iname '*.xml' -o -iname '*.trx' \) -print0 >"$TMP_EV_LIST" 2>"$TMP_EV_ERR"; then
+                ev_find_err="$(tr '\r\n' '  ' < "$TMP_EV_ERR")"
+                fail "テストエビデンスファイルの検索（find）に失敗しました (${ev_rel}): ${ev_find_err}。ディレクトリのアクセス権やパスを確認してください。${MTP_RECOVERY_HINT}"
+                EV_FIND_FAILED=1
+                R_CAND_COUNT[$ridx]=0
+                R_SKIP_XML_COUNT[$ridx]=0
+                R_PAST_RUNS_COUNT[$ridx]=0
+                R_LATEST_RR[$ridx]=""
+                R_LATEST_MAX[$ridx]=0
+                R_LATEST_MIN[$ridx]=0
+                R_LATEST_TRIGGER[$ridx]=""
+                R_LATEST_OLDEST[$ridx]=""
+                R_LATEST_CIDS[$ridx]=""
                 continue
             fi
 
-            xml_res="$(inspect_test_xml "$xf")"
-            xml_status="" xml_total=0 xml_fails=""
-            while IFS='=' read -r k v; do
-                case "$k" in
-                    STATUS) xml_status="$v" ;;
-                    TOTAL)  xml_total="$v" ;;
-                    FAILS)  xml_fails="$v" ;;
+            TMP_CAND_TSV="$TMP_DIR/root_${ridx}.tsv"
+            : > "$TMP_CAND_TSV"
+            cand_cnt=0
+            skip_non_test=0
+
+            while IFS= read -r -d '' xf; do
+                if [[ "$xf" == "$ROOT_SLASH"* ]]; then
+                    rel_proj="${xf#"$ROOT_SLASH"}"
+                else
+                    rel_proj="$(basename "$xf")"
+                fi
+                if [[ "$xf" == "$ev_slash"* ]]; then
+                    rel_ev="${xf#"$ev_slash"}"
+                else
+                    rel_ev="$(basename "$xf")"
+                fi
+
+                run_root="$(get_run_root "$rel_ev")"
+                is_trx_ext=0
+                case "${xf##*.}" in
+                    [Tt][Rr][Xx]) is_trx_ext=1 ;;
                 esac
-            done <<< "$xml_res"
 
-            if [[ "$xml_status" == "SKIP" ]]; then
-                continue
-            elif [[ "$xml_status" == "BROKEN" ]]; then
-                fail "テスト結果 XML の構文が破損しています: ${rel_xml}（破損ファイルを削除してテストを再実行してください）"
-                HAS_EMPTY_OR_BROKEN_XML=1
-                continue
+                cand_status="VALID"
+                cand_msg=""
+
+                if ! f_mtime="$(get_mtime_epoch "$xf")" || [[ ! "$f_mtime" =~ ^[0-9]+$ ]]; then
+                    f_mtime=0
+                    cand_status="BROKEN"
+                    cand_msg="テスト結果ファイルの更新時刻（mtime）の取得に失敗しました: ${rel_proj}（ファイルアクセス権または存在を確認し、テストを再実行してください。${MTP_RECOVERY_HINT}）"
+                elif [[ ! -s "$xf" ]]; then
+                    cand_status="BROKEN"
+                    cand_msg="テスト結果ファイルが空（0 バイト）です: ${rel_proj}（空ファイルを削除し、テストを再実行してください。${MTP_RECOVERY_HINT}）"
+                elif ! xml_res="$(inspect_test_xml "$xf" "$is_trx_ext" 2>&1)"; then
+                    cand_status="BROKEN"
+                    cand_msg="テスト結果 XML の解析中にエラーが発生しました: ${rel_proj}（${xml_res}）。破損ファイルを削除してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                else
+                    x_status="" x_reason="" x_broken_detail="" x_total=0 x_has_exec=0 x_exec=0
+                    x_passed=0 x_failed=0 x_error=0 x_timeout=0 x_aborted=0 x_inconc=0 x_not_exec=0
+                    x_outcome="" x_bad_outcome="" x_failed_tests="" x_fails=""
+
+                    while IFS='=' read -r k v; do
+                        case "$k" in
+                            STATUS)        x_status="$v" ;;
+                            BROKEN_REASON) x_reason="$v" ;;
+                            BROKEN_DETAIL) x_broken_detail="$v" ;;
+                            TOTAL)         x_total="$v" ;;
+                            HAS_EXECUTED)  x_has_exec="$v" ;;
+                            EXECUTED)      x_exec="$v" ;;
+                            PASSED)        x_passed="$v" ;;
+                            FAILED)        x_failed="$v" ;;
+                            ERROR)         x_error="$v" ;;
+                            TIMEOUT)       x_timeout="$v" ;;
+                            ABORTED)       x_aborted="$v" ;;
+                            INCONCLUSIVE)  x_inconc="$v" ;;
+                            NOT_EXECUTED)  x_not_exec="$v" ;;
+                            OUTCOME)       x_outcome="$v" ;;
+                            BAD_OUTCOME)   x_bad_outcome="$v" ;;
+                            FAILED_TESTS)  x_failed_tests="$v" ;;
+                            FAILS)         x_fails="$v" ;;
+                        esac
+                    done <<< "$xml_res"
+
+                    if [[ "$x_status" == "SKIP" ]]; then
+                        skip_non_test=$((skip_non_test + 1))
+                        continue
+                    elif [[ "$x_status" == "BROKEN" ]]; then
+                        cand_status="BROKEN"
+                        if [[ "$x_reason" == "MISSING_COUNTERS" ]]; then
+                            cand_msg="テスト結果 TRX の構文が破損しています（<Counters> 要素が欠落しています）: ${rel_proj}。破損ファイルを削除してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                        elif [[ "$x_reason" == "MISSING_TESTRUN" ]]; then
+                            cand_msg="テスト結果 TRX の構文が破損しています（<TestRun> 要素が欠落しています）: ${rel_proj}。破損ファイルを削除してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                        elif [[ "$x_reason" == "NEGATIVE_ATTR" ]]; then
+                            cand_msg="テスト結果 XML/TRX に負数の属性が含まれています（不正属性: ${x_broken_detail}）: ${rel_proj}。破損ファイルを削除してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                        else
+                            cand_msg="テスト結果 XML の構文が破損しています: ${rel_proj}。破損ファイルを削除してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                        fi
+                    elif [[ "$x_status" == "TRX_OK" ]]; then
+                        counters_summary="total=${x_total}, executed=${x_exec}, passed=${x_passed}, failed=${x_failed}, error=${x_error}, timeout=${x_timeout}, aborted=${x_aborted}, inconclusive=${x_inconc}, notExecuted=${x_not_exec}"
+                        if [[ "$x_total" -le 0 ]]; then
+                            cand_status="FAIL"
+                            cand_msg="テスト結果 TRX の実行テスト総数が 0 件です: ${rel_proj} (${counters_summary})。有効なテストを実行して TRX を再出力してください。${MTP_RECOVERY_HINT}"
+                        elif [[ "$x_has_exec" -eq 1 && "$x_exec" -le 0 ]]; then
+                            cand_status="FAIL"
+                            cand_msg="テスト結果 TRX で全件スキップされています（executed=0 / 実行 0 件）: ${rel_proj} (${counters_summary})。スキップを解消してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                        fi
+
+                        fail_ind=""
+                        [[ "$x_failed" -gt 0 ]] && fail_ind="${fail_ind:+${fail_ind}, }failed=${x_failed}"
+                        [[ "$x_error" -gt 0 ]] && fail_ind="${fail_ind:+${fail_ind}, }error=${x_error}"
+                        [[ "$x_timeout" -gt 0 ]] && fail_ind="${fail_ind:+${fail_ind}, }timeout=${x_timeout}"
+                        [[ "$x_aborted" -gt 0 ]] && fail_ind="${fail_ind:+${fail_ind}, }aborted=${x_aborted}"
+                        [[ "$x_inconc" -gt 0 ]] && fail_ind="${fail_ind:+${fail_ind}, }inconclusive=${x_inconc}"
+
+                        if [[ -n "$fail_ind" || -n "$x_bad_outcome" ]]; then
+                            cand_status="FAIL"
+                            detail_parts=""
+                            if [[ -n "$x_bad_outcome" ]]; then
+                                detail_parts="outcome=${x_bad_outcome}"
+                            elif [[ -n "$x_outcome" ]]; then
+                                detail_parts="outcome=${x_outcome}"
+                            fi
+                            if [[ -n "$fail_ind" ]]; then
+                                detail_parts="${detail_parts:+${detail_parts} / }${fail_ind}"
+                            fi
+                            detail_parts="${detail_parts:+${detail_parts} / }Counters: ${counters_summary}"
+                            if [[ -n "$x_failed_tests" ]]; then
+                                detail_parts="${detail_parts} / 失敗テスト(先頭最大5件): ${x_failed_tests}"
+                            fi
+                            fail_trx_msg="テスト結果 TRX に失敗/異常が記録されています: ${rel_proj} (${detail_parts})。問題を修正し、テストを再実行してください。${MTP_RECOVERY_HINT}"
+                            cand_msg="${cand_msg:+${cand_msg}$'\n'}${fail_trx_msg}"
+                        fi
+                    elif [[ "$x_status" == "XML_OK" ]]; then
+                        if [[ "$x_total" -le 0 ]]; then
+                            cand_status="FAIL"
+                            cand_msg="テスト結果 XML の実行テスト総数が 0 件です: ${rel_proj}（有効なテストを実行して XML を再出力してください。${MTP_RECOVERY_HINT}）"
+                        elif [[ -n "$x_fails" ]]; then
+                            cand_status="FAIL"
+                            cand_msg="テスト結果 XML に失敗/エラーが記録されています: ${rel_proj} (${x_fails})。問題を修正し、テストを再実行してください。${MTP_RECOVERY_HINT}"
+                        fi
+                    else
+                        cand_status="BROKEN"
+                        cand_msg="テスト結果 XML の構文が破損しています（解析状態不明）: ${rel_proj}。破損ファイルを削除してテストを再実行してください。${MTP_RECOVERY_HINT}"
+                    fi
+                fi
+
+                cid="$NEXT_CAND_ID"
+                NEXT_CAND_ID=$((NEXT_CAND_ID + 1))
+                if [[ -n "$cand_msg" ]]; then
+                    printf '%s\n' "$cand_msg" > "$TMP_DIR/cand_${cid}.msg"
+                else
+                    : > "$TMP_DIR/cand_${cid}.msg"
+                fi
+                printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$cid" "$run_root" "$f_mtime" "$rel_ev" "$rel_proj" "$cand_status" >> "$TMP_CAND_TSV"
+                cand_cnt=$((cand_cnt + 1))
+            done < "$TMP_EV_LIST"
+
+            R_CAND_COUNT[$ridx]="$cand_cnt"
+            R_SKIP_XML_COUNT[$ridx]="$skip_non_test"
+
+            if [[ "$cand_cnt" -eq 0 ]]; then
+                R_PAST_RUNS_COUNT[$ridx]=0
+                R_LATEST_RR[$ridx]=""
+                R_LATEST_MAX[$ridx]=0
+                R_LATEST_MIN[$ridx]=0
+                R_LATEST_TRIGGER[$ridx]=""
+                R_LATEST_OLDEST[$ridx]=""
+                R_LATEST_CIDS[$ridx]=""
+                echo "  [INFO] エビデンス選定 [${ev_rel}]: 有効結果候補 0 件 (非テストXML除外=${skip_non_test} 件)"
+            else
+                agg_out="$(LC_ALL=C awk -F '\t' '
+                {
+                    cid = $1; rr = $2; mt = $3 + 0; rev = $4; rproj = $5
+                    if (!(rr in seen_rr)) {
+                        seen_rr[rr] = 1
+                        rr_count++
+                        run_max[rr] = mt
+                        run_trig[rr] = rev
+                        run_min[rr] = mt
+                        run_old_ev[rr] = rev
+                        run_old_proj[rr] = rproj
+                        run_cids[rr] = cid
+                    } else {
+                        if (mt > run_max[rr] || (mt == run_max[rr] && rev > run_trig[rr])) {
+                            run_max[rr] = mt
+                            run_trig[rr] = rev
+                        }
+                        if (mt < run_min[rr] || (mt == run_min[rr] && rev < run_old_ev[rr])) {
+                            run_min[rr] = mt
+                            run_old_ev[rr] = rev
+                            run_old_proj[rr] = rproj
+                        }
+                        run_cids[rr] = run_cids[rr] " " cid
+                    }
+                }
+                END {
+                    has_best = 0
+                    best_rr = ""
+                    best_max = 0
+                    for (rr in seen_rr) {
+                        if (!has_best || run_max[rr] > best_max || (run_max[rr] == best_max && rr > best_rr)) {
+                            has_best = 1
+                            best_rr = rr
+                            best_max = run_max[rr]
+                        }
+                    }
+                    print "RUN_COUNT=" rr_count
+                    print "LATEST_RR=" best_rr
+                    print "LATEST_MAX=" run_max[best_rr]
+                    print "LATEST_MIN=" run_min[best_rr]
+                    print "LATEST_TRIGGER=" run_trig[best_rr]
+                    print "LATEST_OLDEST=" run_old_proj[best_rr]
+                    print "LATEST_CIDS=" run_cids[best_rr]
+                }' "$TMP_CAND_TSV")"
+
+                run_cnt=0 l_rr="" l_max=0 l_min=0 l_trig="" l_old="" l_cids=""
+                while IFS='=' read -r ak av; do
+                    case "$ak" in
+                        RUN_COUNT)      run_cnt="$av" ;;
+                        LATEST_RR)      l_rr="$av" ;;
+                        LATEST_MAX)     l_max="$av" ;;
+                        LATEST_MIN)     l_min="$av" ;;
+                        LATEST_TRIGGER) l_trig="$av" ;;
+                        LATEST_OLDEST)  l_old="$av" ;;
+                        LATEST_CIDS)    l_cids="$av" ;;
+                    esac
+                done <<< "$agg_out"
+
+                R_PAST_RUNS_COUNT[$ridx]=$((run_cnt - 1))
+                R_LATEST_RR[$ridx]="$l_rr"
+                R_LATEST_MAX[$ridx]="$l_max"
+                R_LATEST_MIN[$ridx]="$l_min"
+                R_LATEST_TRIGGER[$ridx]="$l_trig"
+                R_LATEST_OLDEST[$ridx]="$l_old"
+                R_LATEST_CIDS[$ridx]="$l_cids"
+                NON_EMPTY_ROOT_INDICES+=("$ridx")
+
+                t_iso="$(format_epoch_utc "$l_max")"
+                echo "  [INFO] エビデンス選定 [${ev_rel}]: latestRunRoot=${l_rr} (trigger=${l_trig}, mtime=${t_iso}, 過去ラン除外=$((run_cnt - 1)) 件, 非テストXML除外=${skip_non_test} 件)"
             fi
+        done
 
-            if [[ "$xml_total" -le 0 ]]; then
-                fail "テスト結果 XML の実行テスト総数が 0 件です: ${rel_xml}（有効なテストを実行して XML を再出力してください: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-                HAS_EMPTY_OR_BROKEN_XML=1
-                continue
-            fi
-
-            if [[ -n "$xml_fails" ]]; then
-                fail "テスト結果 XML に失敗/エラーが記録されています: ${rel_xml} (${xml_fails})。問題を修正し、テストを再実行してください（例: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-            fi
-
-            xml_mtime="$(get_mtime_epoch "$xf")"
-            VALID_XML_COUNT=$((VALID_XML_COUNT + 1))
-            if [[ -z "$OLDEST_XML_MTIME" || "$xml_mtime" -lt "$OLDEST_XML_MTIME" ]]; then
-                OLDEST_XML_MTIME="$xml_mtime"
-                OLDEST_XML_REL="$rel_xml"
-            fi
-        done < "$TMP_XML_LIST"
-
-        if [[ "$VALID_XML_COUNT" -eq 0 ]]; then
-            if [[ "$HAS_EMPTY_OR_BROKEN_XML" -eq 0 ]]; then
-                fail "有効なテスト結果 XML が 0 件です: ${EV_REL}（テストを実行して結果 XML を出力してください。例: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
+        if [[ "${#NON_EMPTY_ROOT_INDICES[@]}" -eq 0 ]]; then
+            if [[ "$EV_FIND_FAILED" -eq 0 ]]; then
+                fail "有効なテスト結果（XML / TRX）が 0 件です: ${ACTIVE_ROOT_LIST}（テストを実行して結果ファイルを出力してください。${MTP_RECOVERY_HINT}）"
             fi
         else
-            pass "テスト結果 XML 検証確認: ${VALID_XML_COUNT} 件"
-
             IS_GIT_REPO=0
             [[ -e "$ROOT/.git" ]] && IS_GIT_REPO=1
             ENUM_FAILED=0
-            ensure_tmp_dir
             TMP_CANDIDATES="$TMP_DIR/git_ls.out"
 
             if [[ "$IS_GIT_REPO" -eq 1 ]]; then
@@ -1032,7 +1539,12 @@ if [[ "$GATE" == "archive" ]]; then
                     ENUM_FAILED=1
                 fi
             else
-                find "$ROOT" -type d \( -name 'openspec' -o -name '.git' -o -name 'node_modules' -o -name 'bin' -o -name 'obj' -o -name '__pycache__' -o -name '.pytest_cache' -o -name '.venv' -o -name 'dist' -o -name 'coverage' -o -name 'TestResults' \) -prune -o -type f -print0 > "$TMP_CANDIDATES"
+                TMP_FIND_ERR="$TMP_DIR/find_code.err"
+                if ! find "$ROOT" -type d \( -name 'openspec' -o -name '.git' -o -name 'node_modules' -o -name 'bin' -o -name 'obj' -o -name '__pycache__' -o -name '.pytest_cache' -o -name '.venv' -o -name 'dist' -o -name 'coverage' -o -name 'TestResults' \) -prune -o -type f -print0 >"$TMP_CANDIDATES" 2>"$TMP_FIND_ERR"; then
+                    find_err="$(tr '\r\n' '  ' < "$TMP_FIND_ERR")"
+                    fail "監視対象コードファイルの探索（find）に失敗しました: ${find_err}。ディレクトリのアクセス権やパスを確認してください。${MTP_RECOVERY_HINT}"
+                    ENUM_FAILED=1
+                fi
             fi
 
             if [[ "$ENUM_FAILED" -eq 0 ]]; then
@@ -1051,30 +1563,102 @@ if [[ "$GATE" == "archive" ]]; then
                     case "$rel" in
                         openspec|openspec/*|*.[Mm][Dd]|.gitignore) continue ;;
                     esac
-                    if [[ -n "$EV_EXCLUDE_PREFIX" && ( "$rel" == "$EV_EXCLUDE_REL" || "$rel" == "$EV_EXCLUDE_PREFIX"* ) ]]; then
+                    if is_testresults_path "$rel"; then
+                        continue
+                    fi
+                    if is_excluded_by_ev_roots "$rel"; then
                         continue
                     fi
 
                     full="$ROOT/$rel"
                     if [[ -f "$full" ]]; then
                         CODE_COUNT=$((CODE_COUNT + 1))
-                        mt="$(get_mtime_epoch "$full")"
+                        if ! mt="$(get_mtime_epoch "$full")" || [[ ! "$mt" =~ ^[0-9]+$ ]]; then
+                            fail "監視対象コードファイルの更新時刻（mtime）の取得に失敗しました: ${rel}（ファイルアクセス権または存在を確認し、再実行してください。${MTP_RECOVERY_HINT}）"
+                            ENUM_FAILED=1
+                            break
+                        fi
                         if [[ "$mt" -gt "$MAX_CODE_MTIME" ]]; then
                             MAX_CODE_MTIME="$mt"
                             NEWEST_CODE_REL="$rel"
                         fi
                     fi
                 done < "$TMP_CANDIDATES"
+            fi
 
-                if [[ "$CODE_COUNT" -eq 0 ]]; then
-                    pass "テストエビデンス鮮度確認: 監視対象コードファイル 0 件（鮮度 PASS）"
+            if [[ "$ENUM_FAILED" -eq 0 ]]; then
+
+                TARGET_ROOT_INDICES=()
+                if [[ "${#ACTIVE_EV_RELS[@]}" -eq 1 ]]; then
+                    TARGET_ROOT_INDICES+=("${NON_EMPTY_ROOT_INDICES[0]}")
                 else
-                    OLDEST_ISO="$(format_epoch_utc "$OLDEST_XML_MTIME")"
-                    NEWEST_ISO="$(format_epoch_utc "$MAX_CODE_MTIME")"
-                    if (( OLDEST_XML_MTIME + 1 < MAX_CODE_MTIME )); then
-                        fail "テスト結果 XML が最新のコード変更より古くなっています（最古 XML: ${OLDEST_XML_REL} [${OLDEST_ISO}] < 最新コード: ${NEWEST_CODE_REL} [${NEWEST_ISO}]）。古い XML を削除してテストを再実行してください（例: rm -f '${EV_REL}'/*.xml && pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-                    else
-                        pass "テストエビデンス鮮度確認: 最古 XML (${OLDEST_ISO}) >= 最新コード (${NEWEST_ISO})"
+                    for (( ridx = 0; ridx < ${#ACTIVE_EV_RELS[@]}; ridx++ )); do
+                        if [[ "${R_CAND_COUNT[$ridx]}" -eq 0 ]]; then
+                            warn "テスト結果候補が 0 件のため検証対象から除外 [${ACTIVE_EV_RELS[$ridx]}]"
+                            continue
+                        fi
+                        r_max="${R_LATEST_MAX[$ridx]}"
+                        if [[ "$CODE_COUNT" -eq 0 ]] || (( r_max + 1 >= MAX_CODE_MTIME )); then
+                            TARGET_ROOT_INDICES+=("$ridx")
+                        else
+                            r_iso="$(format_epoch_utc "$r_max")"
+                            c_iso="$(format_epoch_utc "$MAX_CODE_MTIME")"
+                            warn "鮮度外のため検証対象から除外 [${ACTIVE_EV_RELS[$ridx]}]: latestRunRoot=${R_LATEST_RR[$ridx]} (${r_iso} < 最新コード ${NEWEST_CODE_REL} [${c_iso}])"
+                        fi
+                    done
+                fi
+
+                if [[ "${#TARGET_ROOT_INDICES[@]}" -eq 0 ]]; then
+                    freshest_idx="${NON_EMPTY_ROOT_INDICES[0]}"
+                    for idx in "${NON_EMPTY_ROOT_INDICES[@]}"; do
+                        if [[ "${R_LATEST_MAX[$idx]}" -gt "${R_LATEST_MAX[$freshest_idx]}" ]]; then
+                            freshest_idx="$idx"
+                        fi
+                    done
+                    stale_iso="$(format_epoch_utc "${R_LATEST_MAX[$freshest_idx]}")"
+                    code_iso="$(format_epoch_utc "$MAX_CODE_MTIME")"
+                    fail "すべてのエビデンスルートでテスト結果が最新のコード変更より古くなっています（最新ラン: ${ACTIVE_EV_RELS[$freshest_idx]}/${R_LATEST_RR[$freshest_idx]} [${R_LATEST_TRIGGER[$freshest_idx]}, ${stale_iso}] < 最新コード: ${NEWEST_CODE_REL} [${code_iso}]）。テストを再実行してください。${MTP_RECOVERY_HINT}"
+                else
+                    VERIFIED_COUNT=0
+                    ALL_RUN_HEALTH_OK=1
+                    OLDEST_TARGET_MTIME=""
+
+                    for idx in "${TARGET_ROOT_INDICES[@]}"; do
+                        for cid in ${R_LATEST_CIDS[$idx]}; do
+                            msg_file="$TMP_DIR/cand_${cid}.msg"
+                            if [[ -s "$msg_file" ]]; then
+                                while IFS= read -r mline || [[ -n "$mline" ]]; do
+                                    [[ -z "$mline" ]] && continue
+                                    fail "$mline"
+                                    ALL_RUN_HEALTH_OK=0
+                                done < "$msg_file"
+                            else
+                                VERIFIED_COUNT=$((VERIFIED_COUNT + 1))
+                            fi
+                        done
+
+                        r_min="${R_LATEST_MIN[$idx]}"
+                        if [[ -z "$OLDEST_TARGET_MTIME" || "$r_min" -lt "$OLDEST_TARGET_MTIME" ]]; then
+                            OLDEST_TARGET_MTIME="$r_min"
+                        fi
+
+                        if [[ "$CODE_COUNT" -gt 0 ]] && (( r_min + 1 < MAX_CODE_MTIME )); then
+                            stale_iso="$(format_epoch_utc "$r_min")"
+                            code_iso="$(format_epoch_utc "$MAX_CODE_MTIME")"
+                            fail "対象ラン内のテスト結果が最新のコード変更より古くなっています（ラン: ${ACTIVE_EV_RELS[$idx]}/${R_LATEST_RR[$idx]}, 最古ファイル: ${R_LATEST_OLDEST[$idx]} [${stale_iso}] < 最新コード: ${NEWEST_CODE_REL} [${code_iso}]）。テストを再実行してください。${MTP_RECOVERY_HINT}"
+                            ALL_RUN_HEALTH_OK=0
+                        fi
+                    done
+
+                    if [[ "$ALL_RUN_HEALTH_OK" -eq 1 && "$VERIFIED_COUNT" -gt 0 ]]; then
+                        pass "テスト結果 XML / TRX 検証確認: ${VERIFIED_COUNT} 件（対象ルート ${#TARGET_ROOT_INDICES[@]} 箇所）"
+                        if [[ "$CODE_COUNT" -eq 0 ]]; then
+                            pass "テストエビデンス鮮度確認: 監視対象コードファイル 0 件（鮮度 PASS）"
+                        else
+                            oldest_target_iso="$(format_epoch_utc "$OLDEST_TARGET_MTIME")"
+                            newest_code_iso="$(format_epoch_utc "$MAX_CODE_MTIME")"
+                            pass "テストエビデンス鮮度確認: 対象ラン最古結果 (${oldest_target_iso}) >= 最新コード (${newest_code_iso})"
+                        fi
                     fi
                 fi
             fi
@@ -1083,12 +1667,13 @@ if [[ "$GATE" == "archive" ]]; then
 
     # 未コミット変更ゼロ検査（--skip-git-check なし かつ .git 存在時）
     if [[ "$SKIP_GIT_CHECK" -eq 0 && "$EV_IS_INVALID" -eq 0 && -e "$ROOT/.git" ]]; then
-        STATUS_ARGS=(status --porcelain -- . ':(exclude)openspec' ':(exclude)*.md' ':(exclude)*.MD' ':(exclude).gitignore')
-        if [[ -n "$EV_EXCLUDE_REL" ]]; then
-            STATUS_ARGS+=(":(exclude)${EV_EXCLUDE_REL}")
-        fi
+        STATUS_ARGS=(status --porcelain -- . ':(exclude)openspec' ':(exclude)*.md' ':(exclude)*.MD' ':(exclude).gitignore' ':(exclude)**/TestResults')
+        for ex_rel in "${EV_EXCLUDE_RELS[@]}"; do
+            if [[ -n "$ex_rel" ]]; then
+                STATUS_ARGS+=(":(exclude)${ex_rel}")
+            fi
+        done
 
-        ensure_tmp_dir
         TMP_ST_OUT="$TMP_DIR/git_status.out"
         TMP_ST_ERR="$TMP_DIR/git_status.err"
         if ! git -C "$ROOT" -c core.quotepath=false "${STATUS_ARGS[@]}" >"$TMP_ST_OUT" 2>"$TMP_ST_ERR"; then
@@ -1106,7 +1691,10 @@ if [[ "$GATE" == "archive" ]]; then
                 case "$path_part" in
                     *.[Mm][Dd]) continue ;;
                 esac
-                if [[ -n "$EV_EXCLUDE_REL" && ( "$path_part" == "$EV_EXCLUDE_REL" || "$path_part" == "$EV_EXCLUDE_PREFIX"* ) ]]; then
+                if is_testresults_path "$path_part"; then
+                    continue
+                fi
+                if is_excluded_by_ev_roots "$path_part"; then
                     continue
                 fi
                 DIRTY_ENTRIES+=("$path_part")

@@ -680,3 +680,322 @@
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: なし
 - **次のアクション**: 次グループへ（Gate 2 検証後、Group 2 へ進行）
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 2 Cycle 1 (pg-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 2 (Task 2.1-2.2)
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2, §3)
+- **対象成果物**: `openspec/scripts/verify-gate.ps1`, `openspec/scripts/verify-gate.sh`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の告発
+
+- **確認内容・回答**:
+  1. Gate 0 の `git` 失敗/タイムアウトを「Detached HEAD」へ誤分類する前提（PS1 L983-988, SH L303）。
+  2. PS1/SH パリティ差異: `verify-gate.sh` の `failures="001"` ゼロ埋め素通り、JUnit 要素名大小文字感度、`.openspec.yaml` 先頭 UTF-8 BOM 未除去。
+  3. `verify-gate.sh` の `set -euo pipefail` 下での `find`/`get_mtime_epoch`/`inspect_test_xml` エラー未捕捉。
+  4. `[HOLD-02]`（`x-level:` 対応）の解消を確認済み。
+- **確認根拠**: `verify-gate.ps1` L338-1320、`verify-gate.sh` L14-1572
+
+### 設問2（§2-2）: 例外の握りつぶし・根拠のないフォールバックの検証
+
+- **確認内容・回答**: Gate 3 の例外伝播・タイムアウト強制終了は適切だが、Gate 0 の `git` 異常握りつぶしを修正すべき。
+- **確認根拠**: `verify-gate.ps1` L106-132, L983-988、`verify-gate.sh` L303-305
+
+### 設問3（§3-1）: 30%コード削減・過剰抽象化の告発（YAGNI検証）
+
+- **確認内容・回答**:
+  1. `verify-gate.sh` 属性パーサ 4 重コピペ（161 行）を共通 `parse_attrs(attr_str, kv)` へ統合し約 67% 削減可能。
+  2. `verify-gate.ps1` `Test-EvidenceFile` の 8 箇所返却ブロック・`Counters` 集計・`$excludedByEvRoot` 判定を共通ヘルパーへ統合し約 25% 削減可能。
+- **確認根拠**: `verify-gate.sh` L795-955、`verify-gate.ps1` L305-559, L700-707, L1402-1409
+
+### 設問4（§3-2）: AI 特有のアンチパターンの有無
+
+- **確認内容・回答**: `verify-gate.sh` の到達不能デッド変数 `in_pi`、および `get_mtime_epoch` の多重 `stat` 起動と `awk` 行毎文字列結合を指摘。
+- **確認根拠**: `verify-gate.sh` L108-115, L966, L987-1120
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（`pg-reviewer` 担当は `checklist_apply_impl.md` §2〜§3 のみのため）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: Gate 0 における `git` 失敗/タイムアウトの握りつぶし、および `verify-gate.sh` の PS1/SH パリティ差異・`set -e` 無防備箇所
+
+- **内容**: Gate 0 で `git` 異常/タイムアウト時のエラー出力を明示停止化、`verify-gate.sh` の `failures="001"` ゼロ埋め検知・要素名大小文字非依存化・`set -e` エラー捕捉を追加すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 誤診・PS1/SH 合否逆転・`set -e` 即死を防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+### 指摘2: `verify-gate.sh` の属性パーサ 4 重コピペ（161 行）および `verify-gate.ps1` `Test-EvidenceFile` の重複削減
+
+- **内容**: `parse_attrs` 共通化および `New-EvidenceResult` / `Counters` 集計 / `$excludedByEvRoot` 共通化で冗長重複を削減すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 保守性向上とパリティ乖離の温床排除のため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+### 指摘3: `verify-gate.sh` の `get_mtime_epoch` 多重 `stat` 起動・デッドコード `in_pi`・BOM 耐性・`awk` 行結合の改善
+
+- **内容**: `stat` 形式判定の初期化 1 回化、`in_pi` 削除、`.openspec.yaml` 先頭 UTF-8 BOM 除去、`awk` 行配列結合化を行うこと。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 性能劣化・デッドコード・BOM 差異の解消のため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-02]
+- **次のアクション**: 対応後再レビュー
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 2 Cycle 1 (qa-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 2 (Task 2.1-2.2)
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_test.md, openspec/templates/checklist_apply_impl.md (§1 Adversarial QA)
+- **対象成果物**: `openspec/scripts/verify-gate.ps1`, `openspec/scripts/verify-gate.sh`, `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（checklist_apply_test §1）: トートロジーテスト・形式的テストの告発
+
+- **確認内容・回答**: 期待値コピペなし。`UT-TRX-11` の `Invoke-GitUtf8` 検査がファイル全文部分一致となっている形式性を指摘。
+- **確認根拠**: `VerifyGateTests.fs` L912-1692
+
+### 設問2（checklist_apply_test §2）: 甘いアサーション・無意味なモック・C2 網羅性の告発
+
+- **確認内容・回答**: `UT-GATE-02` の `"se"` が `skip_specs: False` 末尾に誤一致、`UT-TRX-04`（`all-skipped`）が `"0 件"` 許容、`UT-TRX-06`・`07` の診断詳細未検証を指摘。
+- **確認根拠**: `VerifyGateTests.fs` L1102, L1138, L1151, L1468
+
+### 設問3（checklist_apply_test §3）: ミューテーション思考（バグのすり抜け検証）
+
+- **確認内容・回答**: `UT-TRX-02` が全 5 属性で `outcome="Failed"` を設定しているため、実装側の `error`/`timeout`/`aborted`/`inconclusive` 判定削除ミュータントが 100% Pass する死角を実測確認。
+- **確認根拠**: `VerifyGateTests.fs` L1044-1069、`verify-gate.ps1` L424, L461-482
+
+### 設問4（checklist_apply_test §4）: フレーキー要因・環境依存の摘出
+
+- **確認内容・回答**: `DT-14` の `DateTime.UtcNow` 直参照を `anchorUtc` へ固定化すべき。
+- **確認根拠**: `VerifyGateTests.fs` L1578-1581
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+- **対象関数/モジュール**: `openspec/scripts/verify-gate.ps1`（23 ケース破壊テスト + ミューテーション実験）、`verify-gate.sh` 静的精査
+- **破壊テストコード名**: 一時スクラッチ `adv_qa.ps1`・`mut_qa.ps1`（実行後すべて削除済み）
+- **実行コマンド**: `pwsh -NoProfile -NonInteractive -File "...\adv_qa.ps1"` / `mut_qa.ps1`
+- **実行判定**: バグ検出（Red / 落とせた）
+- **実行ログ要約**:
+
+```text
+16/23 ケースは正常ガード（XXE/DTD 拒否、Cobertura DOCTYPE 安全スキップ、5MB CDATA 通過、git mv 検知、ネスト鮮度切れ検知等）。
+バグ検出 3 件:
+- [BREACHED] ADV-02a/02b: 負数 <Counters failed="-1"/> による失敗相殺 (PS1=0 vs SH=1 パリティ乖離)
+- [BREACHED] ADV-06b: 引用符付き x-level: "L3" 未読取による proposal.md 誤フォールバック (PASSED)
+- MUTATION_UT_TRX_02: error/timeout/aborted/inconclusive 判定削除で UT-TRX-02 が Pass
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `UT-TRX-02` の `outcome="Failed"` 固定による `Counters` 失敗属性チェックのミューテーション耐性ゼロ
+
+- **内容**: `UT-TRX-02` を `outcome="Completed"` で検証し、各失敗属性が独立して FAIL させることを保証すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: ミューテーション耐性を確保するため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+### 指摘2: `verify-gate.ps1` の負数 `<Counters>` 属性許容による失敗相殺および PS1/SH パリティ乖離（`ADV-02a` / `ADV-02b`）
+
+- **内容**: PS1/SH 双方で負数 `<Counters>` 属性を拒否（`BROKEN`/FAIL）し、失敗相殺とパリティ乖離を根絶すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: Adversarial QA 破壊テストで実バグを検出したため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+### 指摘3: `VerifyGateTests.fs` の `UT-GATE-02` 部分一致誤ヒットと `UT-TRX-04` / `06` / `07` のアサーション不足
+
+- **内容**: `UT-GATE-02` を `"se (false)"` 等で厳密検証、`UT-TRX-04` (`all-skipped`) を `"executed=0"`/`"スキップ"` 必須化、`UT-TRX-06` に `"Broken.trx"`/破損理由、`UT-TRX-07` (`tests-zero`) に `"0 件"` を追加すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 甘いアサーションによる偽陽性 Pass を防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+### 指摘4: `.openspec.yaml` の引用符付き `(x-)?level: "L3"` 未読取による `proposal.md` 誤フォールバック（`ADV-06b`）
+
+- **内容**: PS1/SH 双方で `['"]?(L[123])['"]?` を認識し、`UT-TRX-11` に引用符付きケースを追加すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: `[HOLD-02]` 解消対応の堅牢性担保のため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+### 指摘5: `VerifyGateTests.fs` `DT-14` の `DateTime.UtcNow` 直参照、`UT-TRX-11` 関数範囲検査、および JUnit/NUnit カバレッジ補足
+
+- **内容**: `DT-14` を `anchorUtc` 固定化、`UT-TRX-11` の `Invoke-GitUtf8` 関数範囲抽出検査、および `UT-TRX-07` への `errors="1"` / NUnit `<test-run>` ケース追加を実施すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 決定性とテスト品質向上のため。
+- **対応コミット**: Group 2 Cycle 2 修正にて対応
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 対応後再レビュー
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 2 Cycle 2 (pg-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 2 Cycle 2
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2, §3)
+- **対象成果物**: `openspec/scripts/verify-gate.ps1`, `openspec/scripts/verify-gate.sh`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の再検証
+
+- **確認内容・回答**:
+  Cycle 1 の 3 点の暗黙の仮定・パリティ差異（Gate 0 `git` 異常誤分類、SH ゼロ埋め・大小文字・負数拒否・BOM 除去・引用符付き `x-level`、`set -e` エラー捕捉）がすべて解消されていることをコードレベルで確認した。`[HOLD-02]`（`(x-)?level:` 対応）も解消済み。
+- **確認根拠**: `verify-gate.ps1` L110-128, L390-537, L964-1016、`verify-gate.sh` L315-372, L726-1111, L1286-1580
+
+### 設問2（§2-2）: 例外の握りつぶし・根拠のないフォールバックの再検証
+
+- **確認内容・回答**: 例外の握りつぶしや無警告フォールバックなし。
+- **確認根拠**: `verify-gate.ps1` L110-128, L965-967、`verify-gate.sh` L101-124, L1328-1337
+
+### 設問3（§3-1）: 30%コード削減・過剰抽象化の告発（YAGNI検証）の再検証
+
+- **確認内容・回答**: SH 属性パーサ 4 重コピペの `parse_attrs`＋`check_nonneg_int` 統合、PS1 `New-EvidenceResult` / `$counterNames` ループ / `Test-PathExcludedByEvidenceRoots` 共通化により冗長重複が適切に削減された。
+- **確認根拠**: `verify-gate.sh` L841-883, L1045-1100、`verify-gate.ps1` L305-546, L688, L1388
+
+### 設問4（§3-2）: AI 特有のアンチパターンの有無
+
+- **確認内容・回答**: デッド変数 `in_pi` 削除、`STAT_FLAVOR` 初期化 1 回化、`join_lines` 二分マージ結合化を確認。アンチパターンなし。
+- **確認根拠**: `verify-gate.sh` L101-124, L824-1001
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（`pg-reviewer` 担当は `checklist_apply_impl.md` §2〜§3 のみのため）
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 1 の Major 1〜2 および Minor 3 がすべて解消され、パリティ・冗長削減・エラー捕捉のすべてが確認できたため）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-02]
+- **次のアクション**: 次グループへ
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 2 Cycle 2 (qa-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 2 Cycle 2
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_test.md, openspec/templates/checklist_apply_impl.md (§1 Adversarial QA)
+- **対象成果物**: `openspec/scripts/verify-gate.ps1`, `openspec/scripts/verify-gate.sh`, `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（checklist_apply_test §1）: トートロジー・形式的テストの再検証
+
+- **確認内容・回答**: `UT-TRX-11` が `Invoke-GitUtf8` 関数定義範囲抽出へ改善され、形式テスト・トートロジーなし。
+- **確認根拠**: `VerifyGateTests.fs` L1246-1255
+
+### 設問2（checklist_apply_test §2）: 甘いアサーション・C2 網羅性の再検証
+
+- **確認内容・回答**: `UT-GATE-02`（`"se (false)"`）、`UT-TRX-04`（`executed=0`/`スキップ`）、`UT-TRX-06`（`"Broken.trx"`＋破損理由）、`UT-TRX-07`（`"0 件"`, `failures="001"`, `errors="1"`, `<TestSuite>`, NUnit `<test-run>`）、負数 `<Counters>` 拒否テストがすべて強化されたことを確認した。
+- **確認根拠**: `VerifyGateTests.fs` L1071-1199, L1507-1524
+
+### 設問3（checklist_apply_test §3）: ミューテーション思考（再実測）
+
+- **確認内容・回答**: `UT-TRX-02`（`outcome="Completed"` 5 属性）＋負数ガード＋引用符付き `x-level: "L3"`＋全件スキップに対するミューテーション実験 8/8 Killed（生存 0）を実測確認。
+- **確認根拠**: `VerifyGateTests.fs` L1038-1124, L1296-1310
+
+### 設問4（checklist_apply_test §4）: フレーキー要因の再検証
+
+- **確認内容・回答**: `DT-14` が `anchorUtc` 固定化され、`UtcNow`/`DateTime.Now`/`Sleep` が 0 件であることを確認。
+- **確認根拠**: `VerifyGateTests.fs` L912, L1626-1641
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+- **対象関数/モジュール**: `openspec/scripts/verify-gate.ps1`（破壊テスト 20 ケース ＋ ミューテーション 8 パターン）、`verify-gate.sh`（ソース精査 ＋ ホスト側 `bash -n` exit 0 / `VerifyGateTests` 56/56 Pass）
+- **破壊テストコード名**: 一時スクラッチ `adv_qa_cycle2.ps1`・`mut_qa_cycle2.ps1`（実行後削除済み）
+- **実行コマンド**: `pwsh -NoProfile -NonInteractive -File "...\adv_qa_cycle2.ps1"` / `mut_qa_cycle2.ps1`
+- **実行判定**: 堅牢性確認（Green / 落とせず）
+- **実行ログ要約**:
+
+```text
+[1] Adversarial QA 破壊テスト (verify-gate.ps1): Total=20, Guarded=20, Breached=0
+  - ADV-02a/02b 負数相殺・単体負数 (TRX/JUnit/NUnit 6種): 6/6 GUARDED (exit=1)
+  - ADV-06b 引用符付き x-level ("L3" / UTF-8 BOM + 'L3'): 2/2 GUARDED (exit=1, Level: L3)
+  - 新規攻撃 12 ケース (空白負数・属性内'>'・ゼロ埋め・Aborted・大文字TESTSUITE・破損.git等): 12/12 GUARDED
+[2] Mutation QA 耐性テスト (verify-gate.ps1): Total=8, Killed=8, Survived=0
+```
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 1 の Major 1〜3・Minor 4〜5 がすべて解消され、破壊テスト 20/20 Guarded・ミューテーション 8/8 Killed・ホスト側 PS1/SH パリティ 56/56 Pass が確認できたため）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-02]
+- **次のアクション**: 次グループへ

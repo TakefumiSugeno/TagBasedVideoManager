@@ -8,9 +8,9 @@
 
 ## 2. verify-gate.ps1 / verify-gate.sh の .trx 対応と複数 TestResults / TestRun_* 拡張（PS1/SH パリティ）
 
-- [ ] 2.1 (`qa-tester`) 先行 Red テスト作成: `test_plan.md` の `UT-TRX-01`〜`11`, `UT-FRESH-01`〜`08`, `UT-GATE-01`〜`04`, `DT-01`〜`14`, `IT-03`, `ST-01`〜`04`, `E2E-01`〜`03`（隔離実 Git リポジトリ・実 MTP 準拠 TRX・ネスト `TestRun_<ts>/{Unit,Integration,E2E}`・2 プロジェクト `TestResults/`・同一秒タイブレーク・開始タグ前途中切断・`error`/`executed=0`/`outcome` 異常）を `VerifyGateTests.fs` に先行実装し、`verify-gate.ps1` および **`wsl.exe` / `bash` 経由の `verify-gate.sh`（必須実行）** の双方で Red（失敗）を確認する
-- [ ] 2.2 (`pg-implementer`) Green & Refactor 実装: `openspec/scripts/verify-gate.ps1`（`Invoke-GitUtf8` 30 秒タイムアウト付き）と `openspec/scripts/verify-gate.sh`（`broken` 先行判定・線形 `O(N)` `awk` 走査）に `.trx` 完全解析・複数 `TestResults/` 自動解決・`TestRun_<ts>` ラン単位集計・診断ログ拡充・MTP 回復コマンド案内を PS1/SH パリティで実装し、`bash -n` exit 0、`PSScriptAnalyzer`（導入済みなら `PSAvoidUsingWriteHost` 抑止属性付きで 0 件、未導入時は構文解析 AST エラー 0 件で代替記録）および Group 2 テスト全 Pass を確認する
-- [ ] 2.3 (`pg-reviewer` / `qa-reviewer`) Group 2 批判的レビュー（Adversarial QA・PS1/SH パリティ・30% 簡潔性検査）および `verify-gate.ps1 -Gate apply` 通過確認・コミット
+- [x] 2.1 (`qa-tester`) 先行 Red テスト作成: `test_plan.md` の `UT-TRX-01`〜`11`, `UT-FRESH-01`〜`08`, `UT-GATE-01`〜`04`, `DT-01`〜`14`, `IT-03`, `ST-01`〜`04`, `E2E-01`〜`03`（隔離実 Git リポジトリ・実 MTP 準拠 TRX・ネスト `TestRun_<ts>/{Unit,Integration,E2E}`・2 プロジェクト `TestResults/`・同一秒タイブレーク・開始タグ前途中切断・`error`/`executed=0`/`outcome` 異常）を `VerifyGateTests.fs` に先行実装し、`verify-gate.ps1` および **`wsl.exe` / `bash` 経由の `verify-gate.sh`（必須実行）** の双方で Red（失敗）を確認する
+- [x] 2.2 (`pg-implementer`) Green & Refactor 実装: `openspec/scripts/verify-gate.ps1`（`Invoke-GitUtf8` 30 秒タイムアウト付き）と `openspec/scripts/verify-gate.sh`（`broken` 先行判定・線形 `O(N)` `awk` 走査）に `.trx` 完全解析・複数 `TestResults/` 自動解決・`TestRun_<ts>` ラン単位集計・診断ログ拡充・MTP 回復コマンド案内を PS1/SH パリティで実装し、`bash -n` exit 0、`PSScriptAnalyzer`（導入済みなら `PSAvoidUsingWriteHost` 抑止属性付きで 0 件、未導入時は構文解析 AST エラー 0 件で代替記録）および Group 2 テスト全 Pass を確認する
+- [x] 2.3 (`pg-reviewer` / `qa-reviewer`) Group 2 批判的レビュー（Adversarial QA・PS1/SH パリティ・30% 簡潔性検査）および `verify-gate.ps1 -Gate apply` 通過確認・コミット
 
 ## 3. scripts/common.ps1（0.0.0.0 ポート公開・範囲検証）復元と DeployScriptTests.fs / README.md 更新
 

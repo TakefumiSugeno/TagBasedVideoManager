@@ -31,7 +31,8 @@
 
 .PARAMETER EvidenceDir
     テストエビデンス出力先ディレクトリ（任意指定）。未指定・空・未置換プレースホルダ時は
-    <TargetPath>/test-results → <TargetPath>/test/TestResults の順で自動解決（不在時は test-results）。
+    <TargetPath>/test-results が存在すればそれを、不在時は存在するすべての
+    <TargetPath>/test/TestResults および <TargetPath>/test/*/TestResults を自動収集する。
 
 .PARAMETER SkipGitCheck
     Git ブランチおよび未コミット変更の検証をスキップする（テスト環境用）。
@@ -106,6 +107,19 @@ function Invoke-GitUtf8([string]$RepoRoot, [string[]]$GitArgs) {
     try {
         $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
         $stderrTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit(30000)) {
+            try {
+                $proc.Kill($true)
+            }
+            catch {
+                # 既に終了している場合は無視
+            }
+            return [pscustomobject]@{
+                ExitCode = -1
+                Stdout   = ''
+                Stderr   = "git コマンドが 30 秒以内に完了しませんでした（タイムアウトにより強制終了）: git $($GitArgs -join ' ')"
+            }
+        }
         $proc.WaitForExit()
         return [pscustomobject]@{
             ExitCode = $proc.ExitCode
@@ -164,50 +178,79 @@ function ConvertTo-CommentFreeMarkdown([string]$RawText) {
     return [regex]::Replace($noFences, '<!--[\s\S]*?-->', '')
 }
 
-function Resolve-EvidenceDirectory([string]$ProjectRoot, [string]$Requested) {
+function New-EvidenceRootInfo([string]$RelPath, [string]$FullPath) {
+    $normRel = $RelPath.Replace('\', '/').TrimEnd('/')
+    if ([string]::IsNullOrWhiteSpace($normRel)) {
+        $normRel = '.'
+    }
+    $exRel = if ($normRel -eq '.') { '' } else { $normRel }
+    $exPrefix = if ($exRel) { "$exRel/" } else { '' }
+    return [pscustomobject]@{
+        RelPath       = $normRel
+        FullPath      = [System.IO.Path]::GetFullPath($FullPath)
+        ExcludeRel    = $exRel
+        ExcludePrefix = $exPrefix
+        Exists        = (Test-Path -LiteralPath $FullPath -PathType Container)
+    }
+}
+
+function Resolve-EvidenceDirectories([string]$ProjectRoot, [string]$Requested) {
     $placeholder = '{{' + 'EVIDENCE_DIR}}'
     $trimmed = if ($null -eq $Requested) { '' } else { $Requested.Trim() }
+    $rootFull = [System.IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
+
     if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed -eq $placeholder) {
-        foreach ($candidate in @('test-results', 'test/TestResults')) {
-            $full = Join-Path $ProjectRoot $candidate
-            if (Test-Path -LiteralPath $full -PathType Container) {
-                $fullNorm = [System.IO.Path]::GetFullPath($full)
-                return [pscustomobject]@{
-                    IsInvalid     = $false
-                    ErrorMessage  = ''
-                    RelPath       = $candidate
-                    FullPath      = $fullNorm
-                    IsInside      = $true
-                    ExcludeRel    = $candidate
-                    ExcludePrefix = "$candidate/"
+        $legacyDir = Join-Path $rootFull 'test-results'
+        if (Test-Path -LiteralPath $legacyDir -PathType Container) {
+            return [pscustomobject]@{
+                IsInvalid    = $false
+                ErrorMessage = ''
+                IsExplicit   = $false
+                Roots        = @(New-EvidenceRootInfo -RelPath 'test-results' -FullPath $legacyDir)
+            }
+        }
+
+        $found = New-Object System.Collections.Generic.List[object]
+        $seenRel = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+        $directTestResults = Join-Path $rootFull 'test/TestResults'
+        if (Test-Path -LiteralPath $directTestResults -PathType Container) {
+            if ($seenRel.Add('test/TestResults')) {
+                $found.Add((New-EvidenceRootInfo -RelPath 'test/TestResults' -FullPath $directTestResults))
+            }
+        }
+
+        $testBase = Join-Path $rootFull 'test'
+        if (Test-Path -LiteralPath $testBase -PathType Container) {
+            foreach ($subDir in (Get-ChildItem -LiteralPath $testBase -Directory -ErrorAction SilentlyContinue)) {
+                $subTr = Join-Path $subDir.FullName 'TestResults'
+                if (Test-Path -LiteralPath $subTr -PathType Container) {
+                    $rel = "test/$($subDir.Name)/TestResults"
+                    if ($seenRel.Add($rel)) {
+                        $found.Add((New-EvidenceRootInfo -RelPath $rel -FullPath $subTr))
+                    }
                 }
             }
         }
-        $defaultFull = [System.IO.Path]::GetFullPath((Join-Path $ProjectRoot 'test-results'))
+
+        $sortedRoots = @($found | Sort-Object { $_.RelPath } -CaseSensitive)
         return [pscustomobject]@{
-            IsInvalid     = $false
-            ErrorMessage  = ''
-            RelPath       = 'test-results'
-            FullPath      = $defaultFull
-            IsInside      = $true
-            ExcludeRel    = 'test-results'
-            ExcludePrefix = 'test-results/'
+            IsInvalid    = $false
+            ErrorMessage = ''
+            IsExplicit   = $false
+            Roots        = $sortedRoots
         }
     }
 
     if ($trimmed -match '(^|[\\/])\.\.([\\/]|$)') {
         return [pscustomobject]@{
-            IsInvalid     = $true
-            ErrorMessage  = "不正な -EvidenceDir 指定です（'..' を含むパス参照は許可されていません）: $trimmed"
-            RelPath       = $trimmed
-            FullPath      = ''
-            IsInside      = $false
-            ExcludeRel    = ''
-            ExcludePrefix = ''
+            IsInvalid    = $true
+            ErrorMessage = "不正な -EvidenceDir 指定です（'..' を含むパス参照は許可されていません）: $trimmed"
+            IsExplicit   = $true
+            Roots        = @()
         }
     }
 
-    $rootFull = [System.IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
     $rootPrefix = $rootFull + [System.IO.Path]::DirectorySeparatorChar
     $candidatePath = if ([System.IO.Path]::IsPathRooted($trimmed)) {
         [System.IO.Path]::GetFullPath($trimmed)
@@ -219,34 +262,448 @@ function Resolve-EvidenceDirectory([string]$ProjectRoot, [string]$Requested) {
     if ($candidatePath.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         $rel = $candidatePath.Substring($rootPrefix.Length).Replace('\', '/').TrimEnd('/')
         return [pscustomobject]@{
-            IsInvalid     = $false
-            ErrorMessage  = ''
-            RelPath       = $rel
-            FullPath      = $candidatePath
-            IsInside      = $true
-            ExcludeRel    = $rel
-            ExcludePrefix = if ($rel) { "$rel/" } else { '' }
+            IsInvalid    = $false
+            ErrorMessage = ''
+            IsExplicit   = $true
+            Roots        = @(New-EvidenceRootInfo -RelPath $rel -FullPath $candidatePath)
         }
     }
     if ($candidatePath -eq $rootFull) {
         return [pscustomobject]@{
-            IsInvalid     = $false
-            ErrorMessage  = ''
-            RelPath       = '.'
-            FullPath      = $candidatePath
-            IsInside      = $true
-            ExcludeRel    = ''
-            ExcludePrefix = ''
+            IsInvalid    = $false
+            ErrorMessage = ''
+            IsExplicit   = $true
+            Roots        = @(New-EvidenceRootInfo -RelPath '.' -FullPath $candidatePath)
         }
     }
     return [pscustomobject]@{
-        IsInvalid     = $true
-        ErrorMessage  = "不正な -EvidenceDir 指定です（プロジェクトルート外への参照は許可されていません）: $trimmed"
-        RelPath       = $trimmed.Replace('\', '/').TrimEnd('/')
-        FullPath      = $candidatePath
-        IsInside      = $false
-        ExcludeRel    = ''
-        ExcludePrefix = ''
+        IsInvalid    = $true
+        ErrorMessage = "不正な -EvidenceDir 指定です（プロジェクトルート外への参照は許可されていません）: $trimmed"
+        IsExplicit   = $true
+        Roots        = @()
+    }
+}
+
+function Get-MtpRecoveryHint {
+    return "回復コマンド: pwsh ./test/TagBasedVideoManager.Tests/run_tests_with_coverage.ps1 / pwsh ./test/TagBasedVideoManager.Renamer.Tests/run_tests_with_coverage.ps1 / dotnet test --project <test.fsproj> -- --results-directory <TestResults/TestRun_ts> --report-xunit-trx"
+}
+
+function Get-RunRoot([string]$RelFromEvRoot) {
+    $norm = $RelFromEvRoot.Replace('\', '/').TrimStart('/')
+    $parts = $norm -split '/'
+    if ($parts.Length -le 1) {
+        return '.'
+    }
+    for ($i = 0; $i -lt ($parts.Length - 1); $i++) {
+        if ($parts[$i] -match '^TestRun_[^/]+$') {
+            return ($parts[0..$i] -join '/')
+        }
+    }
+    return ($parts[0..($parts.Length - 2)] -join '/')
+}
+
+function New-EvidenceResult(
+    [string]$Status,
+    [string]$RelPath,
+    [string]$RelFromEvRoot,
+    [string]$RunRoot,
+    [long]$Mtime,
+    [bool]$HasFailures,
+    [string[]]$FailMessages
+) {
+    return [pscustomobject]@{
+        Status        = $Status
+        RelPath       = $RelPath
+        RelFromEvRoot = $RelFromEvRoot
+        RunRoot       = $RunRoot
+        Mtime         = $Mtime
+        HasFailures   = $HasFailures
+        FailMessages  = $FailMessages
+    }
+}
+
+function Test-PathExcludedByEvidenceRoots([string]$RelPath, [object[]]$EvRoots) {
+    foreach ($er in $EvRoots) {
+        if ($er.ExcludePrefix -and (
+                $RelPath.StartsWith($er.ExcludePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+                $RelPath.Equals($er.ExcludeRel, [System.StringComparison]::OrdinalIgnoreCase))) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-EvidenceFile([System.IO.FileInfo]$File, [string]$RelFromProject, [string]$RelFromEvRoot) {
+    $hint = Get-MtpRecoveryHint
+    $runRoot = Get-RunRoot $RelFromEvRoot
+    $mtime = ConvertTo-UnixSecond $File.LastWriteTimeUtc
+    $failMsgs = New-Object System.Collections.Generic.List[string]
+    $intStyle = [System.Globalization.NumberStyles]::Integer
+    $invCulture = [System.Globalization.CultureInfo]::InvariantCulture
+
+    if ($File.Length -eq 0) {
+        $failMsgs.Add("テスト結果ファイルが空（0 バイト）です: $RelFromProject（空ファイルを削除し、テストを再実行してください。$hint）")
+        return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+    }
+
+    $xmlDoc = [System.Xml.XmlDocument]::new()
+    $xmlDoc.XmlResolver = $null
+    $readerSettings = [System.Xml.XmlReaderSettings]::new()
+    $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+    $readerSettings.XmlResolver = $null
+    try {
+        $xmlReader = [System.Xml.XmlReader]::Create($File.FullName, $readerSettings)
+        try {
+            $xmlDoc.Load($xmlReader)
+        }
+        finally {
+            $xmlReader.Dispose()
+        }
+    }
+    catch {
+        $failMsgs.Add("テスト結果 XML の構文が破損しています: $RelFromProject（$($_.Exception.Message)）。破損ファイルを削除してテストを再実行してください。$hint")
+        return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+    }
+
+    if ($null -eq $xmlDoc.DocumentElement) {
+        $failMsgs.Add("テスト結果 XML の構文が破損しています（ルート要素がありません）: $RelFromProject。破損ファイルを削除してテストを再実行してください。$hint")
+        return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+    }
+
+    $isTrxExt = $File.Extension.Equals('.trx', [System.StringComparison]::OrdinalIgnoreCase)
+    $allElements = @($xmlDoc.SelectNodes('//*') | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element })
+    $testRunNodes = @($allElements | Where-Object { $_.LocalName -eq 'TestRun' })
+
+    if ($testRunNodes.Count -gt 0) {
+        $countersNodes = @($allElements | Where-Object { $_.LocalName -eq 'Counters' })
+        if ($countersNodes.Count -eq 0) {
+            $failMsgs.Add("テスト結果 TRX の構文が破損しています（<Counters> 要素が欠落しています）: $RelFromProject。破損ファイルを削除してテストを再実行してください。$hint")
+            return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+        }
+
+        $counterNames = @('total', 'executed', 'passed', 'failed', 'error', 'timeout', 'aborted', 'inconclusive', 'notExecuted')
+        $sums = @{}
+        foreach ($cname in $counterNames) { $sums[$cname] = [long]0 }
+        $anyHasExecuted = $false
+        $negativeAttrs = New-Object System.Collections.Generic.List[string]
+
+        foreach ($cn in $countersNodes) {
+            $parsed = @{}
+            foreach ($cname in $counterNames) {
+                if ($cn.HasAttribute($cname)) {
+                    $rawAttr = $cn.GetAttribute($cname).Trim()
+                    [long]$numVal = 0
+                    $isInt = [long]::TryParse($rawAttr, $intStyle, $invCulture, [ref]$numVal)
+                    if ($rawAttr -match '^-' -or ($isInt -and $numVal -lt 0)) {
+                        $negativeAttrs.Add("Counters.$cname=$rawAttr")
+                    }
+                    elseif ($isInt) {
+                        $parsed[$cname] = $numVal
+                    }
+                }
+            }
+
+            if ($parsed.ContainsKey('total')) {
+                $sums['total'] += $parsed['total']
+            }
+            elseif ($parsed.ContainsKey('executed')) {
+                $sums['total'] += $parsed['executed']
+            }
+
+            if ($parsed.ContainsKey('executed')) {
+                $anyHasExecuted = $true
+                $sums['executed'] += $parsed['executed']
+            }
+
+            foreach ($cname in @('passed', 'failed', 'error', 'timeout', 'aborted', 'inconclusive', 'notExecuted')) {
+                if ($parsed.ContainsKey($cname)) {
+                    $sums[$cname] += $parsed[$cname]
+                }
+            }
+        }
+
+        if ($negativeAttrs.Count -gt 0) {
+            $failMsgs.Add("テスト結果 TRX に負数の属性が含まれています（不正属性）: $RelFromProject ($($negativeAttrs -join ', '))。破損ファイルを削除してテストを再実行してください。$hint")
+            return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+        }
+
+        $countersSummary = ($counterNames | ForEach-Object { "$_=$($sums[$_])" }) -join ', '
+
+        $outcomeVal = ''
+        $badOutcome = ''
+        foreach ($rs in ($allElements | Where-Object { $_.LocalName -eq 'ResultSummary' })) {
+            if ($rs.HasAttribute('outcome')) {
+                $ov = $rs.GetAttribute('outcome').Trim()
+                if (-not [string]::IsNullOrEmpty($ov)) {
+                    $outcomeVal = $ov
+                    if ($ov -notmatch '^(?i)(Completed|Passed)$') {
+                        $badOutcome = $ov
+                    }
+                }
+            }
+        }
+
+        $failedTests = New-Object System.Collections.Generic.List[string]
+        foreach ($utr in ($allElements | Where-Object { $_.LocalName -eq 'UnitTestResult' })) {
+            if ($utr.HasAttribute('outcome') -and $utr.GetAttribute('outcome').Trim() -match '^(?i)Failed$') {
+                if ($utr.HasAttribute('testName')) {
+                    $tn = $utr.GetAttribute('testName').Trim()
+                    if (-not [string]::IsNullOrEmpty($tn)) {
+                        $failedTests.Add($tn)
+                        if ($failedTests.Count -ge 5) { break }
+                    }
+                }
+            }
+        }
+
+        if ($sums['total'] -le 0) {
+            $failMsgs.Add("テスト結果 TRX の実行テスト総数が 0 件です: $RelFromProject ($countersSummary)。有効なテストを実行して TRX を再出力してください。$hint")
+        }
+        elseif ($anyHasExecuted -and $sums['executed'] -le 0) {
+            $failMsgs.Add("テスト結果 TRX で全件スキップされています（executed=0 / 実行 0 件）: $RelFromProject ($countersSummary)。スキップを解消してテストを再実行してください。$hint")
+        }
+
+        $failIndicators = New-Object System.Collections.Generic.List[string]
+        foreach ($fk in @('failed', 'error', 'timeout', 'aborted', 'inconclusive')) {
+            if ($sums[$fk] -gt 0) { $failIndicators.Add("$fk=$($sums[$fk])") }
+        }
+
+        if ($failIndicators.Count -gt 0 -or -not [string]::IsNullOrEmpty($badOutcome)) {
+            $detailParts = New-Object System.Collections.Generic.List[string]
+            if (-not [string]::IsNullOrEmpty($badOutcome)) {
+                $detailParts.Add("outcome=$badOutcome")
+            }
+            elseif (-not [string]::IsNullOrEmpty($outcomeVal)) {
+                $detailParts.Add("outcome=$outcomeVal")
+            }
+            if ($failIndicators.Count -gt 0) {
+                $detailParts.Add(($failIndicators -join ', '))
+            }
+            $detailParts.Add("Counters: $countersSummary")
+            if ($failedTests.Count -gt 0) {
+                $detailParts.Add("失敗テスト(先頭最大5件): $($failedTests -join ', ')")
+            }
+            $failMsgs.Add("テスト結果 TRX に失敗/異常が記録されています: $RelFromProject ($($detailParts -join ' / '))。問題を修正し、テストを再実行してください。$hint")
+        }
+
+        return (New-EvidenceResult 'VALID' $RelFromProject $RelFromEvRoot $runRoot $mtime ($failMsgs.Count -gt 0) $failMsgs.ToArray())
+    }
+
+    if ($isTrxExt) {
+        $failMsgs.Add("テスト結果 TRX の構文が破損しています（<TestRun> 要素が欠落しています）: $RelFromProject。破損ファイルを削除してテストを再実行してください。$hint")
+        return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+    }
+
+    $testElements = @($allElements | Where-Object { $_.LocalName -in @('testsuite', 'testsuites', 'test-run', 'test-results') })
+    if ($testElements.Count -eq 0) {
+        return (New-EvidenceResult 'SKIP' $RelFromProject $RelFromEvRoot $runRoot $mtime $false @())
+    }
+
+    [long]$totalTests = 0
+    $failDetails = New-Object System.Collections.Generic.List[string]
+    $negativeJunitAttrs = New-Object System.Collections.Generic.List[string]
+    foreach ($el in $testElements) {
+        foreach ($cntAttr in @('tests', 'total')) {
+            if ($el.HasAttribute($cntAttr)) {
+                $rawAttr = $el.GetAttribute($cntAttr).Trim()
+                [long]$cntVal = 0
+                $isInt = [long]::TryParse($rawAttr, $intStyle, $invCulture, [ref]$cntVal)
+                if ($rawAttr -match '^-' -or ($isInt -and $cntVal -lt 0)) {
+                    $negativeJunitAttrs.Add("$($el.LocalName).$cntAttr=$rawAttr")
+                }
+                elseif ($isInt) {
+                    $totalTests += $cntVal
+                }
+            }
+        }
+        foreach ($failAttr in @('failures', 'errors', 'failed')) {
+            if ($el.HasAttribute($failAttr)) {
+                $rawAttr = $el.GetAttribute($failAttr).Trim()
+                [long]$failVal = 0
+                $isInt = [long]::TryParse($rawAttr, $intStyle, $invCulture, [ref]$failVal)
+                if ($rawAttr -match '^-' -or ($isInt -and $failVal -lt 0)) {
+                    $negativeJunitAttrs.Add("$($el.LocalName).$failAttr=$rawAttr")
+                }
+                elseif ($isInt -and $failVal -gt 0) {
+                    $failDetails.Add("$failAttr=$failVal")
+                }
+            }
+        }
+    }
+
+    if ($negativeJunitAttrs.Count -gt 0) {
+        $failMsgs.Add("テスト結果 XML に負数の属性が含まれています（不正属性）: $RelFromProject ($($negativeJunitAttrs -join ', '))。破損ファイルを削除してテストを再実行してください。$hint")
+        return (New-EvidenceResult 'BROKEN' $RelFromProject $RelFromEvRoot $runRoot $mtime $true $failMsgs.ToArray())
+    }
+
+    if ($totalTests -le 0) {
+        $failMsgs.Add("テスト結果 XML の実行テスト総数が 0 件です: $RelFromProject（有効なテストを実行して XML を再出力してください。$hint）")
+    }
+    elseif ($failDetails.Count -gt 0) {
+        $failMsgs.Add("テスト結果 XML に失敗/エラーが記録されています: $RelFromProject ($($failDetails -join ', '))。問題を修正し、テストを再実行してください。$hint")
+    }
+
+    return (New-EvidenceResult 'VALID' $RelFromProject $RelFromEvRoot $runRoot $mtime ($failMsgs.Count -gt 0) $failMsgs.ToArray())
+}
+
+function Select-LatestRunForRoot([object]$EvRoot, [string]$RootNorm) {
+    $evNorm = $EvRoot.FullPath.TrimEnd('\', '/')
+    $files = @(
+        Get-ChildItem -LiteralPath $EvRoot.FullPath -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -match '^(?i)\.(xml|trx)$' } |
+            Sort-Object { $_.FullName } -CaseSensitive
+    )
+
+    $candidates = New-Object System.Collections.Generic.List[object]
+    $skippedNonTestXml = 0
+
+    foreach ($f in $files) {
+        $relProj = if ($f.FullName.StartsWith($RootNorm + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $f.FullName.Substring($RootNorm.Length + 1).Replace('\', '/')
+        }
+        else {
+            $f.Name
+        }
+        $relEv = if ($f.FullName.StartsWith($evNorm + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $f.FullName.Substring($evNorm.Length + 1).Replace('\', '/')
+        }
+        else {
+            $f.Name
+        }
+
+        $res = Test-EvidenceFile -File $f -RelFromProject $relProj -RelFromEvRoot $relEv
+        if ($res.Status -eq 'SKIP') {
+            $skippedNonTestXml++
+        }
+        else {
+            $candidates.Add($res)
+        }
+    }
+
+    if ($candidates.Count -eq 0) {
+        return [pscustomobject]@{
+            EvRoot            = $EvRoot
+            CandidateCount    = 0
+            SkippedNonTestXml = $skippedNonTestXml
+            SkippedPastRuns   = 0
+            SelectedRun       = $null
+        }
+    }
+
+    $groups = @{}
+    foreach ($c in $candidates) {
+        if (-not $groups.ContainsKey($c.RunRoot)) {
+            $groups[$c.RunRoot] = New-Object System.Collections.Generic.List[object]
+        }
+        $groups[$c.RunRoot].Add($c)
+    }
+
+    $bestRun = $null
+    foreach ($rr in $groups.Keys) {
+        $items = $groups[$rr].ToArray()
+        [long]$maxMt = [long]::MinValue
+        [long]$minMt = [long]::MaxValue
+        $triggerFile = ''
+        $oldestFile = ''
+        $oldestEvRel = ''
+
+        foreach ($it in $items) {
+            if ($it.Mtime -gt $maxMt -or ($it.Mtime -eq $maxMt -and [string]::CompareOrdinal($it.RelFromEvRoot, $triggerFile) -gt 0)) {
+                $maxMt = $it.Mtime
+                $triggerFile = $it.RelFromEvRoot
+            }
+            if ($it.Mtime -lt $minMt -or ($it.Mtime -eq $minMt -and [string]::CompareOrdinal($it.RelFromEvRoot, $oldestEvRel) -lt 0)) {
+                $minMt = $it.Mtime
+                $oldestEvRel = $it.RelFromEvRoot
+                $oldestFile = $it.RelPath
+            }
+        }
+
+        $runObj = [pscustomobject]@{
+            RunRoot     = $rr
+            MaxMtime    = $maxMt
+            MinMtime    = $minMt
+            TriggerFile = $triggerFile
+            OldestFile  = $oldestFile
+            Items       = $items
+        }
+
+        if ($null -eq $bestRun -or
+            $runObj.MaxMtime -gt $bestRun.MaxMtime -or
+            ($runObj.MaxMtime -eq $bestRun.MaxMtime -and [string]::CompareOrdinal($runObj.RunRoot, $bestRun.RunRoot) -gt 0)) {
+            $bestRun = $runObj
+        }
+    }
+
+    return [pscustomobject]@{
+        EvRoot            = $EvRoot
+        CandidateCount    = $candidates.Count
+        SkippedNonTestXml = $skippedNonTestXml
+        SkippedPastRuns   = ($groups.Count - 1)
+        SelectedRun       = $bestRun
+    }
+}
+
+function Get-CodeMaxMtime([string]$ProjectRoot, [string]$RootNorm, [object[]]$EvRoots) {
+    $gitDir = Join-Path $ProjectRoot '.git'
+    $isGitRepo = Test-Path -LiteralPath $gitDir
+    $candidateRelPaths = New-Object System.Collections.Generic.List[string]
+
+    if ($isGitRepo) {
+        $lsRes = Invoke-GitUtf8 -RepoRoot $ProjectRoot -GitArgs @('ls-files', '-z', '--cached', '--others', '--exclude-standard')
+        if ($lsRes.ExitCode -ne 0) {
+            return [pscustomobject]@{
+                EnumFailed    = $true
+                ErrorMessage  = "git ls-files の実行に失敗しました（終了コード: $($lsRes.ExitCode)）: $($lsRes.Stderr.Trim())。git status 等でリポジトリ状態を確認してください"
+                CodeCount     = 0
+                MaxCodeMtime  = [long]0
+                NewestCodeRel = ''
+            }
+        }
+        elseif (-not [string]::IsNullOrEmpty($lsRes.Stdout)) {
+            foreach ($entry in ($lsRes.Stdout -split "`0")) {
+                if (-not [string]::IsNullOrEmpty($entry)) {
+                    $candidateRelPaths.Add(($entry.Replace('\', '/') -replace '^(?:\./)+', ''))
+                }
+            }
+        }
+    }
+    else {
+        $allFiles = Get-ChildItem -LiteralPath $ProjectRoot -Recurse -File -ErrorAction SilentlyContinue
+        foreach ($f in $allFiles) {
+            $candidateRelPaths.Add($f.FullName.Substring($RootNorm.Length + 1).Replace('\', '/'))
+        }
+    }
+
+    $nonGitExcludePattern = '(?i)(?:^openspec(?:/|$)|(?:^|/)(?:\.git|node_modules|bin|obj|__pycache__|\.pytest_cache|\.venv|dist|coverage|TestResults)(?:/|$))'
+    $codeCount = 0
+    [long]$maxCodeMtime = 0
+    $newestCodeRel = ''
+
+    foreach ($rel in $candidateRelPaths) {
+        if ($rel -match '(?i)^openspec(?:/|$)' -or $rel -match '(?i)\.md$' -or $rel -eq '.gitignore') { continue }
+        if ($rel -match '(?i)(?:^|/)TestResults(?:/|$)') { continue }
+        if (-not $isGitRepo -and ($rel -match $nonGitExcludePattern)) { continue }
+
+        if (Test-PathExcludedByEvidenceRoots -RelPath $rel -EvRoots $EvRoots) { continue }
+
+        $full = Join-Path $ProjectRoot $rel
+        if (Test-Path -LiteralPath $full -PathType Leaf) {
+            $codeCount++
+            $mt = ConvertTo-UnixSecond ([System.IO.FileInfo]::new($full).LastWriteTimeUtc)
+            if ($mt -gt $maxCodeMtime) {
+                $maxCodeMtime = $mt
+                $newestCodeRel = $rel
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        EnumFailed    = $false
+        ErrorMessage  = ''
+        CodeCount     = $codeCount
+        MaxCodeMtime  = $maxCodeMtime
+        NewestCodeRel = $newestCodeRel
     }
 }
 
@@ -505,19 +962,24 @@ if (-not $SkipGitCheck) {
     $gitDir = Join-Path $root '.git'
     if (Test-Path -LiteralPath $gitDir) {
         $branchRes = Invoke-GitUtf8 -RepoRoot $root -GitArgs @('branch', '--show-current')
-        $branch = if ($branchRes.ExitCode -eq 0) { $branchRes.Stdout.Trim() } else { '' }
-        $forbidden = @('main', 'master', 'develop', $BaseBranch) | Select-Object -Unique
-        if (-not $branch) {
-            Fail "Git ブランチを特定できません（Detached HEAD の可能性があります）"
-        }
-        elseif ($forbidden -contains $branch) {
-            Fail "ベースブランチ '$branch' 上で直接作業しています。feature/<name> または fix/<name> ブランチへ切り替えてください"
-        }
-        elseif ($branch -notmatch '^(feature|fix|refactor|chore)/.+') {
-            Warn "ブランチ名 '$branch' が標準規約（feature/*, fix/*, refactor/*, chore/*）に従っていません"
+        if ($branchRes.ExitCode -ne 0) {
+            Fail "git branch --show-current の実行に失敗しました（終了コード: $($branchRes.ExitCode)）: $($branchRes.Stderr.Trim())"
         }
         else {
-            Pass "トピックブランチ確認: $branch"
+            $branch = $branchRes.Stdout.Trim()
+            $forbidden = @('main', 'master', 'develop', $BaseBranch) | Select-Object -Unique
+            if (-not $branch) {
+                Fail "Git ブランチを特定できません（Detached HEAD の可能性があります）"
+            }
+            elseif ($forbidden -contains $branch) {
+                Fail "ベースブランチ '$branch' 上で直接作業しています。feature/<name> または fix/<name> ブランチへ切り替えてください"
+            }
+            elseif ($branch -notmatch '^(feature|fix|refactor|chore)/.+') {
+                Warn "ブランチ名 '$branch' が標準規約（feature/*, fix/*, refactor/*, chore/*）に従っていません"
+            }
+            else {
+                Pass "トピックブランチ確認: $branch"
+            }
         }
     }
 }
@@ -551,7 +1013,7 @@ $proposalPath = Join-Path $changeDir 'proposal.md'
 $proposalText = if (Test-Path -LiteralPath $proposalPath) { Read-Utf8 $proposalPath } else { '' }
 
 if (-not $Level) {
-    if ($openspecYaml -match '(?m)^\s*level:\s*(L[123])\b') {
+    if ($openspecYaml -match '(?m)^\s*(?:x-)?level:\s*[''"]?(L[123])[''"]?(?:\s|#|$)') {
         $Level = $Matches[1]
     }
     elseif ($proposalText -match '\b(L[123])\b') {
@@ -790,168 +1252,110 @@ if ($Gate -eq 'archive') {
         }
     }
 
-    # テスト結果 XML 検証（DOM 一本化）& 鮮度比較
-    $evInfo = Resolve-EvidenceDirectory -ProjectRoot $root -Requested $EvidenceDir
-    $validXmls = New-Object System.Collections.Generic.List[object]
+    # テスト結果 XML / TRX 検証（ラン単位集約・複数 TestResults 自動解決・鮮度比較）
+    $evInfo = Resolve-EvidenceDirectories -ProjectRoot $root -Requested $EvidenceDir
+    $rootNorm = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/')
+    $mtpHint = Get-MtpRecoveryHint
 
     if ($evInfo.IsInvalid) {
         Fail $evInfo.ErrorMessage
     }
-    elseif (-not (Test-Path -LiteralPath $evInfo.FullPath -PathType Container)) {
-        Fail "テストエビデンスディレクトリが存在しません: $($evInfo.RelPath)（テストを実行して XML レポートを出力してください。例: pwsh -NoProfile -Command 'Invoke-Pester ...' / npm test / pytest --junitxml=...）"
+    elseif ($evInfo.Roots.Count -eq 0) {
+        Fail "テストエビデンスディレクトリが見つかりません（test-results, test/TestResults, test/*/TestResults のいずれも不在です）。テストを実行して結果を出力してください。$mtpHint"
+    }
+    elseif ($evInfo.IsExplicit -and -not $evInfo.Roots[0].Exists) {
+        Fail "テストエビデンスディレクトリが存在しません: $($evInfo.Roots[0].RelPath)（テストを実行して XML / TRX レポートを出力してください。$mtpHint）"
     }
     else {
-        $xmlFiles = @(Get-ChildItem -LiteralPath $evInfo.FullPath -Recurse -Filter '*.xml' -File -ErrorAction SilentlyContinue)
-        $hasEmptyOrBrokenXml = $false
-        $rootNorm = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/')
+        $activeRoots = @($evInfo.Roots | Where-Object { $_.Exists })
+        Write-Host "  [INFO] 対象エビデンスルート ($($activeRoots.Count) 件): $(($activeRoots | ForEach-Object { $_.RelPath }) -join ', ')" -ForegroundColor Gray
 
-        foreach ($xf in $xmlFiles) {
-            $relXml = if ($xf.FullName.StartsWith($rootNorm + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $xf.FullName.Substring($rootNorm.Length + 1).Replace('\', '/')
+        $rootSelections = New-Object System.Collections.Generic.List[object]
+        foreach ($er in $activeRoots) {
+            $sel = Select-LatestRunForRoot -EvRoot $er -RootNorm $rootNorm
+            $rootSelections.Add($sel)
+            if ($null -ne $sel.SelectedRun) {
+                $tIso = Format-UnixSecondsIso $sel.SelectedRun.MaxMtime
+                Write-Host "  [INFO] エビデンス選定 [$($er.RelPath)]: latestRunRoot=$($sel.SelectedRun.RunRoot) (trigger=$($sel.SelectedRun.TriggerFile), mtime=$tIso, 過去ラン除外=$($sel.SkippedPastRuns) 件, 非テストXML除外=$($sel.SkippedNonTestXml) 件)" -ForegroundColor Gray
             }
             else {
-                $xf.Name
+                Write-Host "  [INFO] エビデンス選定 [$($er.RelPath)]: 有効結果候補 0 件 (非テストXML除外=$($sel.SkippedNonTestXml) 件)" -ForegroundColor Gray
             }
-
-            if ($xf.Length -eq 0) {
-                Fail "テスト結果 XML が空（0 バイト）です: $relXml（空ファイルを削除し、テストを再実行してください: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-                $hasEmptyOrBrokenXml = $true
-                continue
-            }
-
-            $xmlDoc = [System.Xml.XmlDocument]::new()
-            $xmlDoc.XmlResolver = $null
-            $readerSettings = [System.Xml.XmlReaderSettings]::new()
-            $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
-            $readerSettings.XmlResolver = $null
-            try {
-                $xmlReader = [System.Xml.XmlReader]::Create($xf.FullName, $readerSettings)
-                try {
-                    $xmlDoc.Load($xmlReader)
-                }
-                finally {
-                    $xmlReader.Dispose()
-                }
-            }
-            catch {
-                Fail "テスト結果 XML の構文が破損しています: $relXml（$($_.Exception.Message)）。破損ファイルを削除してテストを再実行してください"
-                $hasEmptyOrBrokenXml = $true
-                continue
-            }
-
-            $testElements = @($xmlDoc.SelectNodes('//*') | Where-Object {
-                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and
-                $_.LocalName -in @('testsuite', 'testsuites', 'test-run', 'test-results')
-            })
-            if ($testElements.Count -eq 0) {
-                continue
-            }
-
-            [long]$totalTests = 0
-            $failDetails = New-Object System.Collections.Generic.List[string]
-            foreach ($el in $testElements) {
-                foreach ($cntAttr in @('tests', 'total')) {
-                    if ($el.HasAttribute($cntAttr)) {
-                        [long]$cntVal = 0
-                        if ([long]::TryParse($el.GetAttribute($cntAttr), [ref]$cntVal)) {
-                            $totalTests += $cntVal
-                        }
-                    }
-                }
-                foreach ($failAttr in @('failures', 'errors', 'failed')) {
-                    if ($el.HasAttribute($failAttr)) {
-                        [long]$failVal = 0
-                        if ([long]::TryParse($el.GetAttribute($failAttr), [ref]$failVal) -and $failVal -gt 0) {
-                            $failDetails.Add("$failAttr=$failVal")
-                        }
-                    }
-                }
-            }
-
-            if ($totalTests -le 0) {
-                Fail "テスト結果 XML の実行テスト総数が 0 件です: $relXml（有効なテストを実行して XML を再出力してください: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-                $hasEmptyOrBrokenXml = $true
-                continue
-            }
-
-            if ($failDetails.Count -gt 0) {
-                Fail "テスト結果 XML に失敗/エラーが記録されています: $relXml ($($failDetails -join ', '))。問題を修正し、テストを再実行してください（例: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-            }
-
-            $validXmls.Add([pscustomobject]@{
-                RelPath = $relXml
-                Mtime   = (ConvertTo-UnixSecond $xf.LastWriteTimeUtc)
-            })
         }
 
-        if ($validXmls.Count -eq 0) {
-            if (-not $hasEmptyOrBrokenXml) {
-                Fail "有効なテスト結果 XML が 0 件です: $($evInfo.RelPath)（テストを実行して結果 XML を出力してください。例: pwsh -NoProfile -Command 'Invoke-Pester ...'）"
-            }
+        $nonEmptySelections = @($rootSelections | Where-Object { $null -ne $_.SelectedRun })
+        if ($nonEmptySelections.Count -eq 0) {
+            $rootNames = ($activeRoots | ForEach-Object { $_.RelPath }) -join ', '
+            Fail "有効なテスト結果（XML / TRX）が 0 件です: $rootNames（テストを実行して結果ファイルを出力してください。$mtpHint）"
         }
         else {
-            Pass "テスト結果 XML 検証確認: $($validXmls.Count) 件"
-
-            $oldestXml = $validXmls | Sort-Object Mtime | Select-Object -First 1
-            $gitDir = Join-Path $root '.git'
-            $isGitRepo = Test-Path -LiteralPath $gitDir
-            $enumFailed = $false
-            $candidateRelPaths = New-Object System.Collections.Generic.List[string]
-
-            if ($isGitRepo) {
-                $lsRes = Invoke-GitUtf8 -RepoRoot $root -GitArgs @('ls-files', '-z', '--cached', '--others', '--exclude-standard')
-                if ($lsRes.ExitCode -ne 0) {
-                    Fail "git ls-files の実行に失敗しました（終了コード: $($lsRes.ExitCode)）: $($lsRes.Stderr.Trim())。git status 等でリポジトリ状態を確認してください"
-                    $enumFailed = $true
-                }
-                elseif (-not [string]::IsNullOrEmpty($lsRes.Stdout)) {
-                    foreach ($entry in ($lsRes.Stdout -split "`0")) {
-                        if (-not [string]::IsNullOrEmpty($entry)) {
-                            $candidateRelPaths.Add(($entry.Replace('\', '/') -replace '^(?:\./)+', ''))
-                        }
-                    }
-                }
+            $codeInfo = Get-CodeMaxMtime -ProjectRoot $root -RootNorm $rootNorm -EvRoots $activeRoots
+            if ($codeInfo.EnumFailed) {
+                Fail $codeInfo.ErrorMessage
             }
             else {
-                $allFiles = Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue
-                foreach ($f in $allFiles) {
-                    $candidateRelPaths.Add($f.FullName.Substring($rootNorm.Length + 1).Replace('\', '/'))
+                $targetSelections = New-Object System.Collections.Generic.List[object]
+                if ($activeRoots.Count -eq 1) {
+                    $targetSelections.Add($nonEmptySelections[0])
                 }
-            }
-
-            if (-not $enumFailed) {
-                $nonGitExcludePattern = '(?i)(?:^openspec(?:/|$)|(?:^|/)(?:\.git|node_modules|bin|obj|__pycache__|\.pytest_cache|\.venv|dist|coverage|TestResults)(?:/|$))'
-                $codeCount = 0
-                [long]$maxCodeMtime = 0
-                $newestCodeRel = ''
-
-                foreach ($rel in $candidateRelPaths) {
-                    if ($rel -match '(?i)^openspec(?:/|$)' -or $rel -match '(?i)\.md$' -or $rel -eq '.gitignore') { continue }
-                    if (-not $isGitRepo -and ($rel -match $nonGitExcludePattern)) { continue }
-                    if ($evInfo.ExcludePrefix -and ($rel.StartsWith($evInfo.ExcludePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $rel.Equals($evInfo.ExcludeRel, [System.StringComparison]::OrdinalIgnoreCase))) { continue }
-
-                    $full = Join-Path $root $rel
-                    if (Test-Path -LiteralPath $full -PathType Leaf) {
-                        $codeCount++
-                        $mt = ConvertTo-UnixSecond ([System.IO.FileInfo]::new($full).LastWriteTimeUtc)
-                        if ($mt -gt $maxCodeMtime) {
-                            $maxCodeMtime = $mt
-                            $newestCodeRel = $rel
+                else {
+                    foreach ($sel in $rootSelections) {
+                        if ($null -eq $sel.SelectedRun) {
+                            Warn "テスト結果候補が 0 件のため検証対象から除外 [$($sel.EvRoot.RelPath)]"
+                            continue
+                        }
+                        if ($codeInfo.CodeCount -eq 0 -or ($sel.SelectedRun.MaxMtime + 1) -ge $codeInfo.MaxCodeMtime) {
+                            $targetSelections.Add($sel)
+                        }
+                        else {
+                            $rIso = Format-UnixSecondsIso $sel.SelectedRun.MaxMtime
+                            $cIso = Format-UnixSecondsIso $codeInfo.MaxCodeMtime
+                            Warn "鮮度外のため検証対象から除外 [$($sel.EvRoot.RelPath)]: latestRunRoot=$($sel.SelectedRun.RunRoot) ($rIso < 最新コード $($codeInfo.NewestCodeRel) [$cIso])"
                         }
                     }
                 }
 
-                if ($codeCount -eq 0) {
-                    Pass "テストエビデンス鮮度確認: 監視対象コードファイル 0 件（鮮度 PASS）"
+                if ($targetSelections.Count -eq 0) {
+                    $freshest = $nonEmptySelections | Sort-Object { $_.SelectedRun.MaxMtime } -Descending | Select-Object -First 1
+                    $staleIso = Format-UnixSecondsIso $freshest.SelectedRun.MaxMtime
+                    $codeIso = Format-UnixSecondsIso $codeInfo.MaxCodeMtime
+                    Fail "すべてのエビデンスルートでテスト結果が最新のコード変更より古くなっています（最新ラン: $($freshest.EvRoot.RelPath)/$($freshest.SelectedRun.RunRoot) [$($freshest.SelectedRun.TriggerFile), $staleIso] < 最新コード: $($codeInfo.NewestCodeRel) [$codeIso]）。テストを再実行してください。$mtpHint"
                 }
                 else {
-                    $oldestIso = Format-UnixSecondsIso $oldestXml.Mtime
-                    $newestIso = Format-UnixSecondsIso $maxCodeMtime
-                    if (($oldestXml.Mtime + 1) -lt $maxCodeMtime) {
-                        Fail "テスト結果 XML が最新のコード変更より古くなっています（最古 XML: $($oldestXml.RelPath) [$oldestIso] < 最新コード: $newestCodeRel [$newestIso]）。古い XML を削除してテストを再実行してください（例: Remove-Item '$($evInfo.RelPath)/*.xml' -Force && pwsh -NoProfile -Command 'Invoke-Pester ...'）"
+                    $verifiedCount = 0
+                    $allRunHealthOk = $true
+
+                    foreach ($sel in $targetSelections) {
+                        $run = $sel.SelectedRun
+                        foreach ($item in $run.Items) {
+                            foreach ($fm in $item.FailMessages) {
+                                Fail $fm
+                                $allRunHealthOk = $false
+                            }
+                            if ($item.Status -eq 'VALID' -and -not $item.HasFailures) {
+                                $verifiedCount++
+                            }
+                        }
+
+                        if ($codeInfo.CodeCount -gt 0 -and ($run.MinMtime + 1) -lt $codeInfo.MaxCodeMtime) {
+                            $staleIso = Format-UnixSecondsIso $run.MinMtime
+                            $codeIso = Format-UnixSecondsIso $codeInfo.MaxCodeMtime
+                            Fail "対象ラン内のテスト結果が最新のコード変更より古くなっています（ラン: $($sel.EvRoot.RelPath)/$($run.RunRoot), 最古ファイル: $($run.OldestFile) [$staleIso] < 最新コード: $($codeInfo.NewestCodeRel) [$codeIso]）。テストを再実行してください。$mtpHint"
+                            $allRunHealthOk = $false
+                        }
                     }
-                    else {
-                        Pass "テストエビデンス鮮度確認: 最古 XML ($oldestIso) >= 最新コード ($newestIso)"
+
+                    if ($allRunHealthOk -and $verifiedCount -gt 0) {
+                        Pass "テスト結果 XML / TRX 検証確認: $verifiedCount 件（対象ルート $($targetSelections.Count) 箇所）"
+                        if ($codeInfo.CodeCount -eq 0) {
+                            Pass "テストエビデンス鮮度確認: 監視対象コードファイル 0 件（鮮度 PASS）"
+                        }
+                        else {
+                            $newestCodeIso = Format-UnixSecondsIso $codeInfo.MaxCodeMtime
+                            $oldestTargetMtime = ($targetSelections | ForEach-Object { $_.SelectedRun.MinMtime } | Measure-Object -Minimum).Minimum
+                            $oldestTargetIso = Format-UnixSecondsIso ([long]$oldestTargetMtime)
+                            Pass "テストエビデンス鮮度確認: 対象ラン最古結果 ($oldestTargetIso) >= 最新コード ($newestCodeIso)"
+                        }
                     }
                 }
             }
@@ -961,11 +1365,16 @@ if ($Gate -eq 'archive') {
     # 未コミット変更ゼロ検査（-SkipGitCheck なし かつ .git 存在時）
     $gitDirArchive = Join-Path $root '.git'
     if (-not $SkipGitCheck -and -not $evInfo.IsInvalid -and (Test-Path -LiteralPath $gitDirArchive)) {
-        $statusArgs = @('status', '--porcelain', '--', '.', ':(exclude)openspec', ':(exclude)*.md', ':(exclude)*.MD', ':(exclude).gitignore')
-        if ($evInfo.ExcludeRel) {
-            $statusArgs += ":(exclude)$($evInfo.ExcludeRel)"
+        $statusArgs = New-Object System.Collections.Generic.List[string]
+        foreach ($arg in @('status', '--porcelain', '--', '.', ':(exclude)openspec', ':(exclude)*.md', ':(exclude)*.MD', ':(exclude).gitignore', ':(exclude)**/TestResults')) {
+            $statusArgs.Add($arg)
         }
-        $stRes = Invoke-GitUtf8 -RepoRoot $root -GitArgs $statusArgs
+        foreach ($er in $evInfo.Roots) {
+            if ($er.ExcludeRel) {
+                $statusArgs.Add(":(exclude)$($er.ExcludeRel)")
+            }
+        }
+        $stRes = Invoke-GitUtf8 -RepoRoot $root -GitArgs ($statusArgs.ToArray())
         if ($stRes.ExitCode -ne 0) {
             Fail "git status の実行に失敗しました（終了コード: $($stRes.ExitCode)）: $($stRes.Stderr.Trim())。git リポジトリの状態を確認してください"
         }
@@ -975,7 +1384,8 @@ if ($Gate -eq 'archive') {
                 if ([string]::IsNullOrWhiteSpace($line)) { continue }
                 $pathPart = if ($line.Length -gt 3) { $line.Substring(3).Trim() } else { $line.Trim() }
                 if ($pathPart -match '(?i)\.md$') { continue }
-                if ($evInfo.ExcludeRel -and ($pathPart.StartsWith($evInfo.ExcludePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $pathPart -eq $evInfo.ExcludeRel)) { continue }
+                if ($pathPart -match '(?i)(?:^|/)TestResults(?:/|$)') { continue }
+                if (Test-PathExcludedByEvidenceRoots -RelPath $pathPart -EvRoots $evInfo.Roots) { continue }
                 $dirtyEntries.Add($pathPart)
             }
             if ($dirtyEntries.Count -gt 0) {
