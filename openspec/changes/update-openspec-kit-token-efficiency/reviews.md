@@ -359,3 +359,324 @@
 - **保留指摘（申し送り）**: [HOLD-01]
 - **解消済み保留タグ**: なし
 - **次のアクション**: Gate 1 検証・ユーザー合意後に Apply フェーズへ
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 1 Cycle 1 (pg-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 1 (Task 1.1-1.2)
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2, §3)
+- **対象成果物**: `openspec/config.yaml`, `AGENTS.md`, `openspec/agents/*.md`, `openspec/templates/*`, `.agents/.github/.opencode/.hermes/skills/sdd-*`, `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の告発
+
+- **確認内容・回答**:
+  1. `openspec/config.yaml` L120 の `verify-gate.ps1` 委譲記述が実スクリプト（L691-717: ブランチ・`reviews.md`・`skip` 文字列検査のみ）と乖離しており、フォーマット・テスト省略を誤誘導するリスクを検出。
+  2. `VerifyGateTests.fs` L370-387（`IT-02`）が `ExitCode <> 0` 時にアサーションなしで素通りする穴を検出。
+  3. `VerifyGateTests.fs` L423-471（`IT-04`）の外部絶対パス依存によるサイレントフォールバックを検出。
+  4. `.openspec.yaml` の `x-level: L2` が上流 `verify-gate.{ps1,sh}` の `^\s*level:` で直接未読取（`proposal.md` へフォールバック）である点を特定（Group 2 対象）。
+- **確認根拠**: `openspec/config.yaml` L120、`openspec/scripts/verify-gate.ps1` L553-563, L691-717、`test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs` L183-471
+
+### 設問2（§2-2）: 例外の握りつぶし・根拠のないフォールバックの検証
+
+- **確認内容・回答**: `VerifyGateTests.fs` L28-29（`withTempDir` の `with _ -> ()`）および L423-471（`canReadExternalInstaller` の無ログフォールバック）を指摘。`run_propose_review.py` は例外握りつぶしなし。
+- **確認根拠**: `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs` L22-29, L423-471、`.agents/skills/sdd-propose/scripts/run_propose_review.py` L8-16, L36-76
+
+### 設問3（§3-1）: 30%コード・記述削減・過剰抽象化の告発（YAGNI検証）
+
+- **確認内容・回答**:
+  1. `openspec/config.yaml` L57-130 の三重重複長文（74 行）を固有設定・必須キーワードを保ったまま約 42 行（約 43% 削減）へ圧縮可能。
+  2. `VerifyGateTests.fs` L227-270（`UT-KIT-02` 重複）と L321-323（`AGENTS.md` 再読込）を共通ヘルパー/統合で約 53% 削減可能。
+- **確認根拠**: `openspec/config.yaml` L57-130、`VerifyGateTests.fs` L227-270, L285-324
+
+### 設問4（§3-2）: AI 特有のアンチパターンの有無
+
+- **確認内容・回答**: `openspec/config.yaml` への旧文言残存と継ぎ足し重複、および `VerifyGateTests.fs` のコピペテストを指摘。
+- **確認根拠**: `openspec/config.yaml` L57-130、`VerifyGateTests.fs` L227-270
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（`pg-reviewer` 担当は `checklist_apply_impl.md` §2〜§3 のみのため）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `openspec/config.yaml` L120 の `verify-gate.ps1` 委譲記述の実態乖離と `context`/`rules`/`operations` の重複長文残存
+
+- **内容**: L120 の誤誘導（フォーマット・静的解析・テスト合否を `verify-gate.ps1` に委譲と記載）を実態準拠へ修正し、`context`/`rules`/`operations` の三重重複長文を約 40% スリム化すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: `openspec instructions apply` で常時注入される運用指針の実態乖離とトークン効率化要件未徹底を解消するため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘2: `VerifyGateTests.fs` L370-387（`IT-02` 壊れた YAML 注入テスト）の `ExitCode <> 0` 時アサーション素通り穴
+
+- **内容**: `else` ブランチを追加し、`ExitCode > 0` かつエラー理由出力を検証すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: タイムアウト（`-2`）や起動失敗（`-1`）による偽陽性 PASS を防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘3: `VerifyGateTests.fs` の重複テスト削減と `withTempDir` 空 catch・`IT-04` サイレントフォールバック改善
+
+- **内容**: `UT-KIT-02` 共通化・`UT-KIT-03` 統合、`withTempDir` の `eprintfn` 警告、環境変数 `OPENSPEC_KIT_INSTALLER` 対応およびフォールバック時ログ出力を追加すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: テストの保守性・可観測性向上のため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘4: [HOLD-02] `verify-gate.{ps1,sh}` の `.openspec.yaml` `x-level:` 未対応および `AGENTS.md` L50 説明同期余地
+
+- **内容**: Group 2 の `verify-gate.{ps1,sh}` 拡張時に `(?:x-)?level:` 対応を検討すること（未実施時は運用注意へ申し送り）。また `AGENTS.md` L50 の `sdd-apply` 説明へ Apply Verify・UAT を補足すること。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: `[HOLD-02]` `verify-gate.{ps1,sh}` の改修は Group 2 担当のため保留タグを付与して引き継ぐ（Group 2 で解消した場合は解消済みタグへ更新）。
+- **対応コミット**: Group 2 で解消検討、未解消時は Archive 時 `handover.md` 転記（`[HOLD-02]`）
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-02]
+- **解消済み保留タグ**: なし
+- **次のアクション**: 対応後再レビュー
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 1 Cycle 1 (qa-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 1 (Task 1.1-1.2)
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_test.md
+- **対象成果物**: `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs`, `test/TagBasedVideoManager.Renamer.Tests/TagBasedVideoManager.Renamer.Tests.fsproj`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§1）: トートロジーテストと形式的テストの告発
+
+- **確認内容・回答**:
+  1. `IT-01` が `.agents/skills` 相対比較と `verify-fallback.md` の `Length > 0L` のみ検証しており、4 箇所すべてが旧版・ダミーでも通過する自己参照構造を指摘。
+  2. `IT-04` マーカー破損テストが外部パス不可環境で正常 `AGENTS.md` カウントのみへ逃げ実質スキップとなる点、`IT-02` 異常系が `ExitCode <> 0` 時に無検証で通過する点を指摘。
+- **確認根拠**: `VerifyGateTests.fs` L83-140, L298-299, L372-387, L423-471
+
+### 設問2（§2）: 甘いアサーション・無意味なモックの告発
+
+- **確認内容・回答**:
+  `UT-KIT-02` の `roles` 不正型（`123`, `[123]`）・省略時デフォルト 2 ロール・カンマ区切り・`error` 内容検証漏れ、`IT-04` `-EvidenceDir ..` のエラー文言未検証、`UT-KIT-03` 管理区間内必須語・L51 新仕様語・テンプレート軽量化（`test_plan.md`/`review_record.md`/`handover.md`）未検証、`UT-KIT-04` の `checklist.archive` キー・`verify_fallback` パス・`roles[].phases` 未検証、`IT-02` 正常系の `StdErr` 空確認不足を指摘。
+- **確認根拠**: `VerifyGateTests.fs` L189-420、`test_plan.md` L41, L77, L125
+
+### 設問3（§3）: ミューテーション思考（バグのすり抜け検証）
+
+- **確認内容・回答**:
+  `IT-04`（L389-420）は 5 件の無関係な FAIL が常時出ており `-EvidenceDir ..` 拒否ロジックを全削除しても `ExitCode <> 0` で 100% Pass する重大死角を実測確認。またマーカー破損の `end` 欠損・多重・順序逆転パターン漏れ、管理区間空文字・旧テンプレート退行のすり抜けを特定。
+- **確認根拠**: `VerifyGateTests.fs` L284-471、`verify-gate.ps1` L167-250
+
+### 設問4（§4）: フレーキー要因・環境依存の摘出
+
+- **確認内容・回答**: 外部固定パス依存分岐、`runProposeReviewHarness` の `PYTHONUTF8=1` 未設定、`withTempDir` 空 catch を指摘。
+- **確認根拠**: `VerifyGateTests.fs` L18-29, L225, L423-471
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（Group 1 テストコードレビューのため `checklist_apply_test.md` 準拠。死角検証は実測確認済み）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `IT-04`（`-EvidenceDir ..` 拒否テスト）のフィクスチャ不備とアサーション不足によるミューテーション耐性ゼロ
+
+- **内容**: 正常 `-EvidenceDir "test-results"` で `ExitCode = 0`（PASSED）となる最小クリーンフィクスチャを構築した上で、`-EvidenceDir ".."`・`"sub/../../outside"`・ルート外絶対パス指定時のみ `ExitCode = 1` かつ期待エラー文言を含むことを検証すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 無関係な FAIL による偽陽性 Pass を排除し、ミューテーション耐性を確保するため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘2: `IT-04`（`AGENTS.md` マーカー破損テスト）の環境依存分岐による実質スキップと破損パターン漏れ
+
+- **内容**: 環境非依存でマーカー検証関数自体に対する全 4 破損パターン（`begin` のみ欠損・`end` のみ欠損・多重・順序逆転）の異常検知テストを常時実行し、外部インストーラが読める環境では全 4 パターンと修復案内メッセージを実検証すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 環境依存の偽装 Pass と仕様上の 4 破損パターン漏れを防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘3: `IT-01` / `UT-KIT-03` / `UT-KIT-04` の自己参照盲点およびテンプレート軽量化・管理区間・設定細目の検証漏れ
+
+- **内容**: `IT-01` に `sdd-archive/SKILL.md`・`sdd-apply/SKILL.md`・`verify-fallback.md` の固定内容検査、`UT-KIT-03` に管理区間内必須語・L51 新仕様語・軽量化テンプレート 3 種（`test_plan.md`/`review_record.md`/`handover.md`）検査、`UT-KIT-04` に `checklist.archive` キー不在・`verify_fallback` パス一致・`roles[].phases` 検査を追加すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 仕様の「計画・記録成果物と規約のトークン効率化」の退行を自動検知するため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘4: `UT-KIT-02`（`run_propose_review.py`）の境界ケース・エラーメッセージ検証漏れと `IT-02` の緩いアサーション
+
+- **内容**: `UT-KIT-02` に `roles` 省略デフォルト 2 ロール・カンマ区切り・不正型（`123`, `[123]`）・`error` 内容検証・プロンプト内 `change_name`/`checklist_propose.md`/`review_record.md` 検証を追加し、`IT-02` 正常系の `StdErr` 空確認および異常系 `else` 検証を追加すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 入力境界と警告ゼロ基準を厳格に検証するため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+### 指摘5: `runProposeReviewHarness` の UTF-8 環境変数未指定と `withTempDir` 例外握りつぶし
+
+- **内容**: Python 起動時に `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` を設定し、`withTempDir` の削除失敗時に `eprintfn` 警告を出すこと。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: エンコーディング起因のフレーキー防止とクリーンアップ可観測性確保のため。
+- **対応コミット**: Group 1 Cycle 2 修正にて対応
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 対応後再レビュー
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 1 Cycle 2 (pg-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 1 Cycle 2
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md (§2, §3)
+- **対象成果物**: `openspec/config.yaml`, `AGENTS.md`, `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の再検証
+
+- **確認内容・回答**:
+  Cycle 1 の Major 1（`openspec/config.yaml` の `verify-gate.ps1` 委譲誤誘導解消・実態準拠化）、Major 2（`VerifyGateTests.fs` `IT-02` の `else` ブランチ追加による `-1`/`-2` 素通り防止）、Minor 3（`OPENSPEC_KIT_INSTALLER` 環境変数対応・`AGENTS.md` L50 補足）がすべて解消されていることを確認した。`.openspec.yaml` `x-level:` 対応は Group 2 担当のため `[HOLD-02]` を維持する。
+- **確認根拠**: `openspec/config.yaml` L8, L40-99、`AGENTS.md` L50-51、`VerifyGateTests.fs` L522-566, L636-704
+
+### 設問2（§2-2）: 例外の握りつぶし・根拠のないフォールバックの再検証
+
+- **確認内容・回答**: `withTempDir` の `[WARN]` 警告出力と `IT-04` の `[INFO]` 可視化・エラー文言検証が追加され、例外握りつぶしがないことを確認した。
+- **確認根拠**: `VerifyGateTests.fs` L18-29, L134-155, L645-704
+
+### 設問3（§3-1）: 30%コード削減・過剰抽象化の告発（YAGNI検証）
+
+- **確認内容・回答**: `openspec/config.yaml` の `context`〜`operations` が 74 行→43 行（約 41.9% 削減、全体 99 行）へスリム化され、`VerifyGateTests.fs` の重複テストも統合された。残る非ブロッカー提案として、`VerifyGateTests.fs` の `runPython`（35 行）を Group 3 で `DeployScriptTests.fs` の `ScriptProcess.runWithEnv` へ統合する案（3 行へ削減）を提示。
+- **確認根拠**: `openspec/config.yaml` L57-99、`VerifyGateTests.fs` L52-86、`DeployScriptTests.fs` L25-57
+
+### 設問4（§3-2）: AI 特有のアンチパターンの有無
+
+- **確認内容・回答**: 修正差分内に AI 特有の冗長・ハードコード等のアンチパターンなし。
+- **確認根拠**: `openspec/config.yaml` L1-99、`AGENTS.md` L43-51、`VerifyGateTests.fs` L18-704
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（`pg-reviewer` 担当は `checklist_apply_impl.md` §2〜§3 のみのため）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: [HOLD-02] `verify-gate.{ps1,sh}` の `.openspec.yaml` `x-level:` 未対応（Group 2 へ申し送り継続）
+
+- **内容**: Group 2 の `verify-gate.{ps1,sh}` 拡張時に `(?:x-)?level:` 対応を検討すること。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: `[HOLD-02]` Group 2 の担当範囲のため保留タグを維持して引き継ぐ。
+- **対応コミット**: Group 2 で解消検討、未解消時は Archive 時 `handover.md` 転記（`[HOLD-02]`）
+
+### 指摘2: `VerifyGateTests.fs` の `runPython` と `DeployScriptTests.fs` の `ScriptProcess.run` 統合リファクタ提案
+
+- **内容**: Group 3 で `DeployScriptTests.fs` 編集時に `ScriptProcess.runWithEnv` へ共通化する案。
+- **重要度**: Suggestion
+- **対応方針**: 採用
+- **理由**: Group 3 対象ファイルの編集時にあわせて共通化できるため。
+- **対応コミット**: Group 3 で検討・反映
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-02]
+- **解消済み保留タグ**: なし
+- **次のアクション**: 次グループへ
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply / Group 1 Cycle 2 (qa-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply
+- **タスク**: Group 1 Cycle 2
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: openspec/templates/checklist_apply_test.md
+- **対象成果物**: `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§1）: トートロジーテストと形式的テストの告発
+
+- **確認内容・回答**: Cycle 1 指摘の `IT-01` 自己参照排除（固定キーワード追加）、`IT-04` マーカー破損の純粋関数常時 4 パターン検証＋外部インストーラ実検証、`IT-02` 異常系 `else` 検証がすべて解消されたことを確認した。
+- **確認根拠**: `VerifyGateTests.fs` L134-155, L188-237, L522-566, L636-704
+
+### 設問2（§2）: 甘いアサーション・無意味なモックの告発
+
+- **確認内容・回答**: `IT-04` クリーンベースライン＋3 拒否パターン、`UT-KIT-03` 管理区間内必須語・L51 新仕様語・軽量テンプレート 3 種検証、`UT-KIT-04` `checklist.archive` 不在・`verify_fallback` 完全一致・`roles[].phases`、`UT-KIT-02` 境界ケース・エラー原因語、`IT-02` `StdErr` 空確認がすべて強化されたことを確認した。
+- **確認根拠**: `VerifyGateTests.fs` L275-634
+
+### 設問3（§3）: ミューテーション思考（バグのすり抜け検証）
+
+- **確認内容・回答**: 一時ミューテーション実験により、`verify-gate.ps1` ルート外拒否削除および `install.ps1` マーカー二重追記バグの双方を確実に Red 検出できることを実測確認した。
+- **確認根拠**: `VerifyGateTests.fs` L426-704、`openspec/scripts/verify-gate.ps1` L198-250
+
+### 設問4（§4）: フレーキー要因・環境依存の摘出
+
+- **確認内容・回答**: `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`、`withTempDir` 警告出力、環境非依存フォールバックによりフレーキー要因が解消されたことを確認した。
+- **確認根拠**: `VerifyGateTests.fs` L18-29, L52-86, L636-704
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（Group 1 テストコードレビューのため `checklist_apply_test.md` 準拠。参考として一時領域でミューテーション・模擬インストーラ検証を実施し、全一時ファイル削除済み・19/19 Pass）
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 1 の Major 1〜4 および Minor 5 がすべて解消され、ミューテーション耐性・境界値検証・環境可搬性が確認できたため）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 次グループへ（Gate 2 検証後、Group 2 へ進行）

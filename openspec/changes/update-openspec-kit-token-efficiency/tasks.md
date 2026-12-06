@@ -2,9 +2,9 @@
 
 ## 1. AIUtils 最新 openspec-kit 取り込み・config.yaml 手動マージ・AGENTS.md 同期
 
-- [ ] 1.1 (`qa-tester`) 先行 Red テスト作成: `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs` を新規作成し、`TagBasedVideoManager.Renamer.Tests.fsproj` へ登録して以下を実装し、適用前状態で確実に Red になる新規要件（`verify-fallback.md` 存在・廃止 5 ファイル削除・`run_propose_review.py` `roles` 対応・`config.yaml` `required_phases: [propose, apply]` & `checklist_archive.md` 参照不在・`AGENTS.md` L51 旧記載除去）の失敗と、不変条件（`< 24,000 B`・SemVer 表・`.claude/` 不在・`CLAUDE.md`/`GEMINI.md` 無改変）および `IT-02`（`openspec instructions apply` 正常＆YAML 破損異常）・`IT-04`（マーカー破損・`-EvidenceDir ..` 拒否）の検証ケースを確認する
-- [ ] 1.2 (`pg-implementer`) Green 実装: 前提検証後、`D:\programming\repos\MyGitHubRepos\AIs\AIUtils\openspec-kit\install.ps1 -TargetPath . -BaseBranch develop -EvidenceDir test/TestResults/ -AgentTargets auto -Force -SkipConfig` を実行し、`openspec/config.yaml` の固有設定を保持した手動マージ、`AGENTS.md` 管理区間外 L51 旧記載（`4 ロール総括レビュー`）の新仕様同期および対象限定 Prettier 整形、4 エージェント SHA256 一致、先行テスト全 Pass を確認する
-- [ ] 1.3 (`pg-reviewer` / `qa-reviewer`) Group 1 批判的レビュー（`reviews.md` 記録）および `verify-gate.ps1 -Gate apply` 通過確認・コミット
+- [x] 1.1 (`qa-tester`) 先行 Red テスト作成: `test/TagBasedVideoManager.Renamer.Tests/VerifyGateTests.fs` を新規作成し、`TagBasedVideoManager.Renamer.Tests.fsproj` へ登録して以下を実装し、適用前状態で確実に Red になる新規要件（`verify-fallback.md` 存在・廃止 5 ファイル削除・`run_propose_review.py` `roles` 対応・`config.yaml` `required_phases: [propose, apply]` & `checklist_archive.md` 参照不在・`AGENTS.md` L51 旧記載除去）の失敗と、不変条件（`< 24,000 B`・SemVer 表・`.claude/` 不在・`CLAUDE.md`/`GEMINI.md` 無改変）および `IT-02`（`openspec instructions apply` 正常＆YAML 破損異常）・`IT-04`（マーカー破損・`-EvidenceDir ..` 拒否）の検証ケースを確認する
+- [x] 1.2 (`pg-implementer`) Green 実装: 前提検証後、`D:\programming\repos\MyGitHubRepos\AIs\AIUtils\openspec-kit\install.ps1 -TargetPath . -BaseBranch develop -EvidenceDir test/TestResults/ -AgentTargets auto -Force -SkipConfig` を実行し、`openspec/config.yaml` の固有設定を保持した手動マージ、`AGENTS.md` 管理区間外 L51 旧記載（`4 ロール総括レビュー`）の新仕様同期および対象限定 Prettier 整形、4 エージェント SHA256 一致、先行テスト全 Pass を確認する
+- [x] 1.3 (`pg-reviewer` / `qa-reviewer`) Group 1 批判的レビュー（`reviews.md` 記録）および `verify-gate.ps1 -Gate apply` 通過確認・コミット
 
 ## 2. verify-gate.ps1 / verify-gate.sh の .trx 対応と複数 TestResults / TestRun_* 拡張（PS1/SH パリティ）
 

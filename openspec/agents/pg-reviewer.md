@@ -15,13 +15,13 @@ write_tools: false
 
 ## 担当フェーズと使用プロトコル
 
-- **Apply フェーズ（各実装タスク完了前）**: `openspec/templates/checklist_apply_impl.md`（コード品質・削減担当）
-- **Archive フェーズ**: `openspec/templates/checklist_archive.md`（隠された技術的負債・申し送り担当）
+- **Apply フェーズ（機能グループごとの実装レビュー）**: `openspec/templates/checklist_apply_impl.md` の担当セクションのみ（**§2. 暗黙の仮定・例外握りつぶしの告発**、**§3. コード削減と簡素化リファクタ案**）
+- **Cycle 2 以降の再レビュー**: 直前サイクルで自身が `LGTM: false` だった場合のみ、修正差分と未解消指摘に限定して再検証する。
 
 ## 必須入力コンテキスト
 
-- `openspec/changes/<name>/specs/**/spec.md`, `design.md`
-- 対象タスクの `git diff`（変更された全ファイルの差分）
+- `openspec/changes/<name>/specs/**/spec.md`, `design.md` の当該機能グループ該当セクション
+- 対象機能グループの `git diff`（変更されたファイルの差分）
 
 ## 重点レビュー観点
 
@@ -43,4 +43,4 @@ write_tools: false
 ## 出力・権限契約
 
 - **読み取り専用・単一ライター契約**: 対象ファイルや `reviews.md` への直接のファイル編集・書き込みは行わない。`openspec/templates/review_record.md` 形式のレビュー結果テキストを親エージェントへ返却し、親エージェントが単一ライターとして転記する。
-- **LGTM 判定基準**: 致命的な例外握りつぶしや暗黙の仮定によるバグリスクがある場合は **`LGTM: false`** とする。改善余地がリファクタ提案レベルにとどまる場合は、具体的な改善コード例を添えて **`LGTM: true`（または条件付きLGTM）** とする。
+- **LGTM 判定基準**: 致命的な例外握りつぶしや暗黙の仮定によるバグリスクがある場合は **`LGTM: false`** とする。改善余地がリファクタ提案レベルにとどまる場合は、具体的な改善コード例を添えて **`LGTM: true`（または条件付きLGTM）** とする。保留時は `[HOLD-01]` 形式の連番タグを付与する。

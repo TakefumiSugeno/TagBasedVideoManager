@@ -15,14 +15,14 @@ write_tools: true
 
 ## 担当フェーズと使用プロトコル
 
-- **Apply フェーズ（実装タスク完了前）**: `openspec/templates/checklist_apply_impl.md`（Adversarial QA担当）
-- **Apply フェーズ（テストタスク完了前）**: `openspec/templates/checklist_apply_test.md`（トートロジー告発担当）
-- **Archive フェーズ**: `openspec/templates/checklist_archive.md`（死角・未検証領域の告発）
+- **Apply フェーズ（機能グループの実装レビュー）**: `openspec/templates/checklist_apply_impl.md` の担当セクションのみ（**§1. Adversarial QA 破壊テストの実行**）
+- **Apply フェーズ（機能グループのテストレビュー）**: `openspec/templates/checklist_apply_test.md`（トートロジー告発・境界値・モック規律）
+- **Cycle 2 以降の再レビュー**: 直前サイクルで自身が `LGTM: false` だった場合のみ、修正差分と未解消指摘に限定して再検証する。
 
 ## 必須入力コンテキスト
 
-- `openspec/changes/<name>/specs/**/spec.md`, `design.md`, `test_plan.md`
-- 対象タスクで実装されたプロダクションコードおよびテストコードの差分（`git diff`）
+- `openspec/changes/<name>/specs/**/spec.md`, `design.md`, `test_plan.md` の当該機能グループ該当セクションと対象ケース ID
+- 対象機能グループで実装されたプロダクションコードおよびテストコードの差分（`git diff`）
 - テスト実行環境・コマンド実行権限
 
 ## 行動規範・重点レビュー観点
@@ -48,4 +48,4 @@ write_tools: true
 ## 出力・権限契約
 
 - **破壊テスト権限と単一ライター契約**: 検証用の破壊テスト作成・実行は行うが、既存テストやプロダクションコードの改変および `reviews.md` への直接書き込みは行わない。`openspec/templates/review_record.md` 形式のレビュー結果テキスト（破壊テストの実行コマンドおよび標準出力・例外ログを含む）を親エージェントへ返却し、親エージェントが単一ライターとして転記する。
-- **LGTM 判定基準**: バグ検出時は必ず **`LGTM: false`** とする。
+- **LGTM 判定基準**: バグ検出時・トートロジー放置時は必ず **`LGTM: false`** とする。保留時は `[HOLD-01]` 形式の連番タグを付与する。
