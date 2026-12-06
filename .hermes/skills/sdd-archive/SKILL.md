@@ -1,75 +1,47 @@
 ---
 name: sdd-archive
-description: "OpenSpec 変更の完了（Archive）フェーズを、完了基準（DoD）の最終検証・handover.md 作成・4 ロール（user/se/pg/qa-reviewer）総括レビュー・Gate 3 検証・openspec archive 実行・PR 自動作成付きで実行する。全タスク完了後のアーカイブ、openspec archive、sdd-archive、変更の完了処理や PR 作成を依頼されたときに使う。"
+description: "OpenSpec 変更の完了（Archive）フェーズを、UAT 承認済み確認・LLM サブエージェント起動ゼロでの handover.md 作成・Gate 3 機械検証・openspec archive 実行・PR 自動作成付きで実行する。UAT 承認後のアーカイブ、openspec archive、sdd-archive、変更の完了処理や PR 作成を依頼されたときに使う。"
 ---
 
-# SDD Archive（Definition of Done & Gate 3）
+# SDD Archive（UAT 承認後・Gate 3 機械検証・PR 自動作成）
 
-すべての実装・テストタスク完了後、**完了基準（Definition of Done）の最終確認・4 ロール総括レビュー・`handover.md` 作成・機械的ゲート検証（Gate 3）・PR 自動作成（人間レビューは PR 上で実施）** を経て変更を完了させる、5 エージェント（Antigravity CLI / Claude Code / GitHub Copilot CLI / OpenCode CLI / Hermes Agent）共通のスキルです。
+Apply 完了時 Verify（`se-reviewer`）およびユーザーの **UAT 承認** を経て変更を完了させる、5 エージェント共通のスキルです。本フェーズでは **LLM サブエージェントを一切起動しない（起動ゼロ）** 構成とし、親エージェントが `handover.md` 作成 → Gate 3 機械検証 → `openspec archive` → Push & PR 自動作成を完遂します。
 
-- 詳細リファレンス（6 ロール表・カバレッジ基準・ゲート表・Git 操作・CLI）: [references/sdd-reference.md](references/sdd-reference.md)
-- Antigravity CLI 実行時の専用手順（モデル指定・権限分離・並列実行・障害回復）: [references/antigravity-orchestration.md](references/antigravity-orchestration.md)
+- 詳細リファレンス（Gate 3 機械検査条件・Git/PR ルール・CLI）: [references/sdd-reference.md](references/sdd-reference.md)
+- Antigravity CLI での実行ガイド（LLM サブエージェント起動ゼロ運用）: [references/antigravity-orchestration.md](references/antigravity-orchestration.md)
 
-## 実行環境とサブエージェント分業（フォールバック）
+## 開始条件と実行原則
 
-本スキルの手順は特定 CLI 専用ツールを必須前提としません。総括レビューは、作成者とは別の独立コンテキストで行います。
+- **開始条件（UAT 承認済み）**: `sdd-apply` の 2-5 DoD 一括実行・2-6 Apply 完了時 Verify（`reviews.md` 末尾が `- **フェーズ**: apply-verify`, `- **レビュアー**: se`, `- **LGTM**: true`）・ユーザーの **UAT 承認** がすべて完了していること（UAT 未承認または差し戻し時は `sdd-apply` に戻る）。
+- **LLM サブエージェント起動ゼロ**: 品質・設計・SSoT 整合の検証は Apply 完了時 Verify で実施済みのため、Archive フェーズではサブエージェントを起動しない（0 回）。
+- **親エージェント単一実行**: `handover.md` の作成・Gate 3 検証・`openspec archive`・コミット・PR 作成はすべて親エージェントが実行する。
 
-| 実行環境               | 分業方式                                                                                                                                                       |
-| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Antigravity CLI        | [references/antigravity-orchestration.md](references/antigravity-orchestration.md) に従い、ロール別モデル・権限を指定したサブエージェントで実行する            |
-| Claude Code            | `.claude/agents/` に展開された 6 ロール（`openspec/agents/*.md` と同一内容）を標準サブエージェントとして起動する                                               |
-| GitHub Copilot CLI     | 標準のカスタムエージェント／サブエージェント機構があれば `openspec/agents/<role>.md` を指示として起動する                                                      |
-| OpenCode CLI / Hermes  | 各エージェント標準のサブエージェント（subagent）機構があれば `openspec/agents/<role>.md` を指示として起動する                                                  |
-| 上記機構が使えない環境 | **フォールバック**: 新規セッション（独立コンテキスト）を開き、ロール定義の本文を指示として読ませ、対象成果物のみを渡して 4 ロールを 1 つずつ**直列**に実行する |
+## ステップ 1: 事前確認（DoD・UAT 承認・未コミット変更ゼロ）
 
-どの方式でも次の原則を守ります。
-
-- **独立コンテキスト**: レビュアーに作成者の思考過程を渡さず、対象成果物・`git diff`・チェックリストのパスのみを渡す。
-- **単一ライター**: `reviews.md` と `tasks.md`・`handover.md` を編集するのは本スキルを実行している親（メイン）エージェントのみ。サブエージェントは `review_record.md` 形式のテキストを返却する。
-- Antigravity 専用ツール（`define_subagent` / `run_workflow` / `swarm`）が無い環境でも、本ファイルの手順だけで完遂できる。
-
-## ステップ 1: 完了基準（Definition of Done）の最終検証
-
-1. 自動フォーマットおよび静的解析（リンター）・ビルドを実行し、差分 0・エラー 0・新規警告 0 を確認する。
-2. 全テスト（単体・結合・E2E）を実行し、最新のテストレポート・カバレッジレポート・画面キャプチャを `test/TestResults/` に出力する:
-   - 全テスト **100% Pass**（`Skip` / `Ignore` 放置 0 件）
-   - **C0（命令網羅）**: 全体 80%以上 / 変更差分 90%以上
-   - **C1（分岐網羅）**: 全体 80%以上 / 変更差分 85%以上
-   - **C2（条件網羅）**: 複合条件デシジョンテーブル 100%
-   - **Scenario 網羅率**: `specs/**/spec.md` の全 Scenario 100%
-3. `README.md` や関連ドキュメントに変更内容の同期が必要であれば更新する。
+1. `test/TestResults/`（既定: `test-results/`）に最新のテスト結果 XML が出力済みであり、監視対象コード・テストファイルに未コミット変更が残っていないこと（`git status --porcelain` で確認）を確かめる。
+2. `README.md` や関連ドキュメントに変更内容の同期が必要であれば更新し、自動フォーマット後にコミットする。
 
 ## ステップ 2: `handover.md` の作成
 
-`openspec/templates/handover.md` をもとに `openspec/changes/<change-name>/handover.md` を作成し、以下を漏れなく記録する。
+`openspec/templates/handover.md` をもとに `openspec/changes/<change-name>/handover.md` を作成し、未記入プレースホルダを残さず以下を記録する。
 
-- 変更サマリ（What & Why、バグ修正時は根本原因と対応）
-- テスト結果サマリ（単体/結合/E2E 件数、C0/C1/C2 カバレッジ率、エビデンス出力先パス）
-- Apply フェーズで「保留」とした全指摘事項の転記（ない場合は「なし」）
-- 将来の改善・リファクタ候補および運用上の注意事項
+- **UAT 承認記録**: メタデータ欄に `- **UAT承認**: 承認済み (<YYYY-MM-DD>)` を明記する（Gate 3 で機械検査される）。
+- **変更サマリ**: What & Why（バグ修正時は根本原因と対応）。
+- **テスト・カバレッジ実績**: 単体/結合/E2E 件数、C0/C1/C2 カバレッジ率、エビデンス出力先パス。
+- **保留指摘の引き継ぎ（`[HOLD-01]` 等）**: `reviews.md` に記録された有効な保留指摘タグ（`[HOLD-01]` 等、解消済みタグを除く）を漏れなく転記する（該当なしの場合は「なし」）。
+- **残課題・運用上の注意事項・ロールバック手順**: 将来の改善候補や運用注意点。
 
-## ステップ 3: 全 4 ロールによる Archive 総括レビュー（最大 3 サイクル）
+## ステップ 3: Gate 3 検証（機械的ゲート検証）
 
-`openspec/templates/checklist_archive.md` を用い、4 つのレビュアー（`user-reviewer`, `se-reviewer`, `pg-reviewer`, `qa-reviewer`）による総括レビューを実施する。
-
-- 各ロールの定義: `openspec/agents/user-reviewer.md`, `openspec/agents/se-reviewer.md`, `openspec/agents/pg-reviewer.md`, `openspec/agents/qa-reviewer.md`
-- 各レビュアーには変更名・対象成果物（`openspec/changes/<change-name>/` 配下と `git diff`）・チェックリストのパスを渡し、`openspec/templates/review_record.md` 形式のテキストで返却させる（レビュアー自身は `reviews.md` を編集しない）。
-- Antigravity CLI では `scripts/run_archive_review.py` を `run_workflow` で実行すると 4 ロールを並列起動できる（手順: [references/antigravity-orchestration.md](references/antigravity-orchestration.md)）。他環境では 4 ロールを順に直列実行する。
-- 親エージェントが返却テキストを `openspec/changes/<change-name>/reviews.md` に追記する（単一ライター）。
-- 指摘があれば修正し、全ロールが `LGTM: true` になるまで繰り返す。**最大 3 サイクル**で解消しない場合は、AI の独断で妥協せずユーザーへエスカレーションする。
-- `Minor` / `Suggestion` で保留とした指摘は `handover.md` に全件転記する。
-
-## ステップ 4: Gate 3 検証（機械的ゲート検証）
-
-全 4 ロールの総括レビューが完了し `LGTM: true` となったことを確認した上で、**Gate 3 検証スクリプトを実行する**。
+`handover.md` 作成後、**Gate 3 検証スクリプトを実行する**。
 
 ```powershell
 pwsh ./openspec/scripts/verify-gate.ps1 -Gate archive -ChangeName "<change-name>"
 ```
 
-※ `PASSED` であることを確認してから次へ進む（Bash 環境の場合は `./openspec/scripts/verify-gate.sh --gate archive --change-name "<change-name>"`）。
+※ Bash 環境の場合は `./openspec/scripts/verify-gate.sh --gate archive --change-name "<change-name>"` を実行する。`FAILED` の場合は出力された原因と回復コマンドに従って修正し、`PASSED` になってから次へ進む。
 
-## ステップ 5: OpenSpec Archive 実行・コミット・PR 自動作成（自走完走）
+## ステップ 4: OpenSpec Archive 実行・コミット・PR 自動作成（自走完走）
 
 Gate 3 通過後、以下のステップを自律的に完走させる。
 
@@ -92,7 +64,7 @@ Gate 3 通過後、以下のステップを自律的に完走させる。
    gh pr create --base develop --head <current-branch> --title "<type>(<change-name>): <subject>" --body-file <pr-body-file>
    ```
 5. **PR の URL と変更・検証サマリを提示してセッションを完了する**:
-   - ローカルブランチはトピックブランチ（`<current-branch>`）のままで終了する（ローカルで動作確認やコード差分の確認をそのまま行える）。
+   - ローカルブランチはトピックブランチ（`<current-branch>`）のままで終了する。
    - 人間による最終レビューと合意は GitHub PR 上で実施し、承認後に **Merge commit**（`--merge`）で統合する。**ユーザー承認なしで PR をマージしてはならない。**
      ```bash
      # 人間承認後のマージ例

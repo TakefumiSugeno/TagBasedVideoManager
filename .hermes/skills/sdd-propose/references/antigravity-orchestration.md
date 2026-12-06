@@ -32,18 +32,19 @@
 
 - `model_tier: pro` のロール（`user-reviewer`, `se-reviewer`）: `invoke_subagent(Model: "pro", ...)`
 - `model_tier: flash` のロール（`qa-tester`）: `invoke_subagent(Model: "flash", ...)`
-- プロンプトには変更名・対象成果物のパス（`openspec/changes/<name>/` 配下）・チェックリスト `openspec/templates/checklist_propose.md` のパス・返却形式（`openspec/templates/review_record.md` 形式のテキスト）を含め、作成者の思考過程は渡さない。
+- プロンプトには変更名・対象成果物のパス（`openspec/changes/<name>/` 配下）・チェックリスト `openspec/templates/checklist_propose.md` の担当セクション（`user-reviewer`: §1/§4、`se-reviewer`: §2/§3/§5）・返却形式（`openspec/templates/review_record.md` 形式のテキスト）を含め、作成者の思考過程は渡さない。
 
 ## 4. 単一ライター原則
 
 `reviews.md` と `tasks.md` への書き込みは親エージェント（司令塔）のみが行い、サブエージェントはファイルへ書き込まず `review_record.md` 形式のレビュー結果テキストまたは作業サマリを親エージェントへ返却する。
 
-## 5. run_workflow による Propose レビューの並列実行
+## 5. run_workflow による Propose レビューの並列実行（担当セクション限定・`roles` 引数）
 
-`scripts/run_propose_review.py` は `run_workflow` ツール専用スクリプトで、`user-reviewer` と `se-reviewer` を `Model: "pro"` で並列起動する。
+`scripts/run_propose_review.py` は `run_workflow` ツール専用スクリプトで、`user-reviewer`（§1・§4 のみ担当）と `se-reviewer`（§2・§3・§5 のみ担当）を `Model: "pro"` で並列起動する。
 
 1. `run_workflow` ツールに `.agents/skills/sdd-propose/scripts/run_propose_review.py`（リポジトリルート基準）を指定し、`args` に `{"change_name": "<change-name>"}` を渡す。
-2. スクリプトは `phase("Propose Review")` のもとで `parallel` により 2 ロールを起動し、ロール別のレビュー結果テキスト（`review_record.md` 形式）を返す。
+   - **Cycle 2 以降の NG ロール限定再レビュー**: 片方のロールのみ `LGTM: false` だった場合（かつ修正が他ロールの担当成果物へ波及しない場合）は、`args` に `"roles"` 引数（例: `{"change_name": "<change-name>", "roles": ["se-reviewer"]}` またはカンマ区切り文字列）を指定して起動対象ロールをフィルタリングできる。なお、`roles` 引数は起動ロールの絞り込み専用であるため、修正差分と未解消指摘のみに限定して再検証させたい場合は §3 の `invoke_subagent(Model: "pro", ...)` による個別呼び出しで該当差分と未解消指摘のみを渡すこと。
+2. スクリプトは `phase("Propose Review")` のもとで `parallel` により指定ロールを起動し、ロール別のレビュー結果テキスト（`review_record.md` 形式）を返す。
 3. 親エージェントが各結果を `openspec/changes/<change-name>/reviews.md` へ追記し、`Critical` / `Major` の有無を判定する（最大 3 サイクル）。
 
 通常の `python` / `python3` で直接実行すると、`run_workflow` 専用スクリプトである旨と代替手順（本書 §3 の `invoke_subagent` による手動実行）を標準エラーへ出力して終了コード 2 で停止する。直接実行しても処理は行われない。

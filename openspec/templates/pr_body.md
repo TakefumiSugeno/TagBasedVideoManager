@@ -19,7 +19,7 @@
 
 ## テスト結果・品質エビデンス (Verification & Evidence)
 
-<!-- reviews.md の Archive 総括レビューから転記 -->
+<!-- 2-5 DoD 実行結果および reviews.md (apply-verify) から転記 -->
 
 - 単体/結合/E2E テスト: 〇件 Pass（失敗 0 件, スキップ 0 件）
 - カバレッジ: 〇%
@@ -27,7 +27,7 @@
 
 ## レビュー記録 (Reviews)
 
-<!-- Propose / Apply / Archive の各レビュー結果（LGTM）と主要指摘の対応状況 -->
+<!-- Propose / Apply（グループ別・apply-verify）の各レビュー結果（LGTM）と主要指摘の対応状況 -->
 
 ## 申し送り事項・残課題 (Handover)
 
