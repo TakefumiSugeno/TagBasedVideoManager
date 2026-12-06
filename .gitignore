@@ -69,6 +69,8 @@ nunit-*.xml
 *.db
 *.db-shm
 *.db-wal
+data/
+src/TagBasedVideoManager/thumbnails/
 test/**/videos/
 test/**/thumbnails/
 
