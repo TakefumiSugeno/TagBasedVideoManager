@@ -1232,3 +1232,104 @@ Mutation QA: Total=9, KILLED=9, SURVIVED=0 (MUT-A〜MUT-I 全殺害)
 - **保留指摘（申し送り）**: [HOLD-03]
 - **解消済み保留タグ**: なし
 - **次のアクション**: 次グループへ
+
+---
+
+# レビュー記録: update-openspec-kit-token-efficiency / apply-verify / Task 4.2 (se-reviewer)
+
+- **日時**: 2026-12-06
+- **フェーズ**: apply-verify
+- **タスク**: Group 4 (Task 4.2: Apply 完了時 Verify)
+- **レビュアー**: se (se-reviewer)
+- **使用プロトコル**: .agents/skills/sdd-apply/references/verify-fallback.md
+- **対象成果物**: `proposal.md`, `design.md`, `specs/**/spec.md`, `test_plan.md`, `tasks.md`, `reviews.md`, `openspec/specs/**/spec.md`, `openspec/config.yaml`, `AGENTS.md`, `openspec/scripts/verify-gate.{ps1,sh}`, 4エージェント `skills/sdd-*`, `scripts/common.ps1`, `README.md`, `test/TagBasedVideoManager.Renamer.Tests/{VerifyGateTests.fs,DeployScriptTests.fs}`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（verify-fallback §1）: Completeness（網羅性）の検証
+
+- **確認内容・回答**:
+  1. **`tasks.md` の完了状態**: Group 1〜3（`1.1`〜`3.3`）および Group 4 の `4.1` がすべて `[x]` 完了済み。未完了の `4.2`（本 Verify）および `4.3`（UAT 提示・承認）は `sdd-apply` §2-6 / §3 の手順上、本 Verify 通過後に順次 `[x]` 更新される項目であり、実装・検証作業の抜け漏れはない。
+  2. **デルタ仕様（`ADDED` / `MODIFIED`）の実装網羅**:
+     - `specs/review-framework/spec.md` の `MODIFIED` 4 要件・`ADDED` 2 要件（全 12 Scenario）は、4 エージェント配下（`.agents/`, `.github/`, `.opencode/`, `.hermes/`）の `sdd-{propose,apply,archive}` 同期、`verify-fallback.md` 配備、`run_propose_review.py` の `ROLE_SECTIONS`/`roles` 対応、`openspec/templates/{test_plan,review_record,handover,checklist_propose}.md` 軽量化、`openspec/config.yaml` 手動マージ、`AGENTS.md`（24,000B 未満・L51 同期・SemVer 表保全）、および `openspec/scripts/verify-gate.{ps1,sh}` の Gate 3 ローカル拡張・`VerifyGateTests.fs` 常設化まで漏れなく実装済み。
+     - `specs/container-deployment-scripts/spec.md` の `ADDED` 1 要件（全 4 Scenario）は、`scripts/common.ps1` の `New-RunArguments`（`[ValidateRange(1, 65535)]`・`-p 0.0.0.0:${Port}:5620`）・`Resolve-WebPort` 既定 `5620` フォールバック維持・`README.md` 運用注意追記まで実装済み（`handover.md` への転記は `sdd-archive` Step 2 にて実施予定）。
+  3. **廃止・撤去要件（旧資産残存なし）**: 廃止 5 ファイル（4 エージェント配下の `sdd-archive/scripts/run_archive_review.py` および `openspec/templates/checklist_archive.md`）が物理的に存在しないこと、`openspec/config.yaml` に `checklist.archive` 参照が存在しないこと、`AGENTS.md` から旧記載「4 ロール総括レビュー」が除去済みであることを直接確認した。また `.claude/` 不在、`.gemini/` 非汚染、`CLAUDE.md` / `GEMINI.md` 無改変も `UT-KIT-01` で検証済み。
+- **確認根拠**: `openspec/changes/update-openspec-kit-token-efficiency/tasks.md` L1-25、`specs/review-framework/spec.md` L1-133、`specs/container-deployment-scripts/spec.md` L1-27、`openspec/config.yaml` L1-99、`AGENTS.md` L1-195、`.agents/skills/sdd-{propose,apply,archive}/SKILL.md`、`.agents/skills/sdd-propose/scripts/run_propose_review.py` L1-102、`scripts/common.ps1` L567-582, L811-871、`README.md` L286-292、`VerifyGateTests.fs` `UT-KIT-01`〜`04`, `IT-01`〜`04`
+
+### 設問2（verify-fallback §2）: Correctness（正確性）の検証
+
+- **確認内容・回答**:
+  1. **要件・Scenario とテストの対応**: `test_plan.md` §2 のトレーサビリティマトリクスが示す `review-framework` 全 12 Scenario および `container-deployment-scripts` 全 4 Scenario（合計 100%）に対し、`VerifyGateTests.fs`（`UT-KIT-01`〜`04`, `UT-GATE-01`〜`04`, `UT-TRX-01`〜`11`, `UT-FRESH-01`〜`08`, `DT-01`〜`14`, `IT-01`〜`04`, `ST-01`〜`04`, `E2E-01`〜`03`）および `DeployScriptTests.fs`（`UT-RUN-ARGS`, `UT-PORT-02`, `UT-PORT-03`, `IT-13`）がすべて実装されている。
+  2. **変更範囲 DoD 実測確認**:
+     - `test/TagBasedVideoManager.Renamer.Tests/TestResults/TestRun_2026-12-06_21_38_00/ChangeScope_2026-12-06_21_38_00_net10.0.trx` を直接検査し、`ResultSummary outcome="Completed"`, `total="95" executed="95" passed="95" failed="0" error="0" timeout="0" aborted="0" inconclusive="0"`（`VerifyGateTests` 56 件 + `PortHelperTests` 13 件 + `RunArgumentsScriptTests` 26 件 = **95 / 95 全件 Pass・スキップ 0**）を確認した。
+     - 親エージェント報告のフォーマット・静的解析（Markdown 9 ファイル Prettier Pass、PowerShell AST エラー 0 件、`verify-gate.sh` `bash -n` exit 0、`dotnet format whitespace` exit 0）および `src/` プロダクションコード 0 変更も仕様・計画と整合する。
+  3. **フィルタなし全件テストの環境依存失敗（`Not verified` 評価）**:
+     - `TagBasedVideoManager.Renamer.Tests` フィルタなし実行では 604 件中 597 件 Pass（変更対象の関連結合テスト `DeployPsIntegrationTests` / `DeployShIntegrationTests` / `ContainerMountPathTests` を含む）・7 件失敗（すべて未変更の既存テスト `DeployScriptTests.fs` L1008-1160 の `IT-10`, `IT-16`×2, `IT-17`×4。Windows 上で `bash -c` へ複数行スクリプトを渡す際の `mktemp -d` 空文字制約が原因、`scripts/deploy.sh` は本変更 Non-goal で未変更）。
+     - `TagBasedVideoManager.Tests` フィルタなし実行では 201 件中 192〜197 件 Pass・4〜9 件失敗（`E2ETests` / `MultiVideoDirsE2ETests` / `ScannerTests`）。ローカル作業ツリーの Git 管理対象外ファイル `src/TagBasedVideoManager/appsettings.Development.json` / `appsettings.Production.json` に実ドライブパス `E:\e;F:\e_f;D:\e_d;C:\Users\spjao\Videos\e_c` が設定されており、`E2ETests.fs` L61-62 等が `UseContentRoot("src/TagBasedVideoManager")` でこれを読み込むため `VIDEO_DIRS` 未設定前提のテストに干渉してタイムアウトする構造を確認した（`src/` は本変更未変更）。
+     - `verify-fallback.md` の `Not verified` ルールに基づき、本変更外の外部環境制約（個人ローカル設定および既存 Windows `bash -c` テスト制約）として `[HOLD-04]` を付与し、他に `CRITICAL` / `WARNING` 阻止事項がないため条件付き `LGTM: true` として UAT でユーザー判断を仰ぐ（不承認時は差し戻す）。
+  4. **Gate 3（`sdd-archive`）実行時の残存 `.trx` 検出リスク**:
+     - `verify-gate.ps1 -Gate archive`（L1298-1346）および `verify-gate.sh`（L1591-1651）は、`-EvidenceDir` 未指定時に存在する全 `test/*/TestResults/` を自動収集し、`MaxMtime + 1 >= MaxCodeMtime`（鮮度内）であるすべてのルートの `latestRunRoot` を検査する（`UT-FRESH-07 / DT-12` の意図通りのフェイルクローズ設計）。
+     - Task 4.1 実行時刻（`21:24` JST）の失敗 `.trx` が `test/TagBasedVideoManager.Tests/TestResults/TestRun_2026-12-06_21_24_00/` に残存したまま `sdd-archive` で Gate 3 を実行すると、Web 側の失敗 `.trx` が鮮度内ルートとして検出され Gate 3 は意図通り `FAILED`（exit 1）で停止するため、UAT 時にユーザーと対処方針を合意する必要がある。
+- **確認根拠**: `test_plan.md` L25-149、`ChangeScope_2026-12-06_21_38_00_net10.0.trx` L1-587、`DeployScriptTests.fs` L1008-1160、`src/TagBasedVideoManager/appsettings.Development.json` L10、`appsettings.Production.json` L10、`src/TagBasedVideoManager/Program.fs` L26-32、`test/TagBasedVideoManager.Tests/E2E/E2ETests.fs` L60-63、`test/TagBasedVideoManager.Tests/E2E/MultiVideoDirsE2ETests.fs` L45-48、`verify-gate.ps1` L1255-1363、`verify-gate.sh` L1214-1666
+
+### 設問3（verify-fallback §3）: Coherence（一貫性）の検証
+
+- **確認内容・回答**:
+  1. **`design.md` 準拠と PS1/SH パリティ**: `verify-gate.ps1` と `verify-gate.sh` が Decision 2 の全設計（`TestRun_<ts>` ラン単位集約、ネスト `{Unit,Integration,E2E}` 集約、0B/破損/途中切断候補を含む `Mtime` 降順＋同一秒 `RunRoot` 辞書順降順タイブレーク、`executed <= 0` 全件スキップ拒否、`outcome` ホワイトリスト、負数 `<Counters>` 拒否、`Invoke-GitUtf8` 30 秒タイムアウト＋強制キル、`awk` の `broken` 先行判定・二分結合 `join_lines`・チャンク単位線形走査）に完全準拠し、全境界・デシジョンテーブル `DT-01`〜`DT-14` で PS1/SH パリティが確認されている。
+  2. **既存規約との一貫性**: F# テストコードの XML ドキュメントコメント（`///`）・日本語表記・UTF-8 BOM なし規約に準拠。`reviews.md` の既存保留タグ `[HOLD-01]`（`verify-gate.sh` の `git` 呼び出し GNU `timeout` 互換性制約 ※鮮度外除外 `[WARN]` ログは Group 2 で実装済み）および `[HOLD-03]`（`PRODUCTION_ENVIRONMENT.md` L70 旧表記 `-p 5620:5620`）と、Group 2 で解消済みの `[HOLD-02]`（`.openspec.yaml` `x-level:` 対応）が破綻なく追跡されている。
+- **確認根拠**: `design.md` L25-110、`verify-gate.ps1` L91-133, L197-955, L1255-1399、`verify-gate.sh` L229-308, L796-1710、`scripts/common.ps1` L811-871、`reviews.md` L345-360, L931, L1000, L1145-1234、`PRODUCTION_ENVIRONMENT.md` L70
+
+### 設問4（verify-fallback §4）: メイン仕様 SSoT 整合とロールバック安全性の検証
+
+- **確認内容・回答**:
+  1. **メイン仕様 SSoT（`openspec/specs/`）整合**:
+     - `openspec/specs/review-framework/spec.md` の既存 7 要件のうち `MODIFIED` 対象 4 要件の名称が一致しており、未変更 3 要件と新設 `Apply完了時VerifyとUATを経たフェーズ責務分離` および `計画・記録成果物と規約のトークン効率化` の間に仕様上の矛盾・競合はない。
+     - `openspec/specs/container-deployment-scripts/spec.md` の既存 7 要件に対し、新設 `PowerShell コンテナ起動時の明示的全インターフェースポート公開`（`0.0.0.0:<Port>:5620`, `[ValidateRange(1, 65535)]`, `Resolve-WebPort` 既定 `5620` 維持, `deploy.sh` `${PORT}:5620` 据え置き）は整合している。デルタ同期は `sdd-archive` 実行時の `openspec archive` で反映される設計。
+  2. **ロールバック安全性**: `src/` 配下のアプリケーション本体（Web / Renamer）、SQLite データベース（`metadata.db`）スキーマ、および `scripts/deploy.sh` への変更は 0 件。PR マージ前はブランチ破棄、マージ後は `git revert -m 1 <merge-commit>` によりデータ破損やマイグレーション不整合を一切起こさず安全に原状復帰できる。
+- **確認根拠**: `openspec/specs/review-framework/spec.md` L1-125、`openspec/specs/container-deployment-scripts/spec.md` L1-177、`specs/review-framework/spec.md` L1-133、`specs/container-deployment-scripts/spec.md` L1-27、`design.md` L112-121、`.agents/skills/sdd-archive/SKILL.md` L48-50
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）※Apply実装レビュー時のみ
+
+対象外（Apply 完了時 Verify フェーズのため。Group 2・Group 3 の実装レビュー時に `qa-reviewer` により破壊テストおよびミューテーション実験 8/8 Killed・9/9 Killed が実施・記録済みであることを `reviews.md` にて確認）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: [HOLD-04] Not verified（外部環境制約）: フィルタなし全件テストにおける既存環境依存失敗および Gate 3 残存 .trx 運用注意
+
+- **内容**:
+  本変更のスコープテスト 95/95 件および `Renamer.Tests` 597/604 件は Pass した一方、フィルタなし全件実行では以下の外部・ローカル環境制約により完全グリーンが未達（`Not verified`）となっている。また Gate 3 実行前の `test/*/TestResults/` 残存状態に運用上の注意が必要である。
+  1. `TagBasedVideoManager.Renamer.Tests` の 7 件失敗（`DeployScriptTests.fs` L1008-1160 の既存 `IT-10`, `IT-16`×2, `IT-17`×4: 未変更の `scripts/deploy.sh` テストが Windows `bash -c` 経由で実行した際に `mktemp -d` が空文字となる環境制約）。
+  2. `TagBasedVideoManager.Tests` の 4〜9 件失敗（`E2ETests` / `MultiVideoDirsE2ETests` / `ScannerTests`: `src/` 未変更だが、ローカル作業ツリーの Git 管理対象外 `appsettings.Development.json` / `appsettings.Production.json` に実ドライブパス `E:\e;...` が設定されており、`UseContentRoot("src/TagBasedVideoManager")` が自動読込して `VIDEO_DIRS` 未設定テストに干渉し 30s タイムアウト）。
+  3. **Gate 3 検出リスク**: `verify-gate.ps1 -Gate archive` は鮮度内（`MaxMtime + 1 >= MaxCodeMtime`）のすべての `test/*/TestResults/` を検査するため、`test/TagBasedVideoManager.Tests/TestResults/` 配下に上記失敗 `.trx`（`TestRun_2026-12-06_21_24_00`）が残存したまま `-EvidenceDir` 無指定で Gate 3 を実行すると、`FAILED` で停止する。
+- **重要度**: Minor（verify-fallback.md「Not verified」外部環境制約特則を適用）
+- **対応方針**: 保留
+- **理由**: `[HOLD-04]` 本変更で `src/` および `scripts/deploy.sh` は一切未変更であり、変更範囲 95/95 テストは全 Pass、他に `CRITICAL` / `WARNING` 阻止事項はない。個人の Git 管理対象外 `appsettings.*.json` の無断改変やスコープ外既存テスト改変を勝手に行わず、UAT（Task 4.3）にてユーザーへ明示提示して判断を仰ぐため（不承認時は差し戻す）。Archive 進行時は `[HOLD-04]` を `handover.md` へ転記すること。
+- **対応コミット**: UAT にてユーザー判断（承認時は Archive 時 `handover.md` へ `[HOLD-04]` 転記、不承認時は差し戻し）
+
+### 指摘2: Archive フェーズ（sdd-archive）における handover.md 必須記載・ドキュメント同期確認
+
+- **内容**:
+  `sdd-archive` Step 1〜2 実行時に以下を確実に実施・記載すること。
+  1. `handover.md` に UAT 承認記録（`- **UAT承認**: 承認済み (<日付>)`）および有効保留タグ **`[HOLD-01]`, `[HOLD-03]`, `[HOLD-04]`** を漏れなく転記すること（`[HOLD-02]` は解消済みのため転記不要）。
+  2. 将来の `install.ps1 -Force` 再同期で `verify-gate.{ps1,sh}` のローカル拡張が上書きされた場合の復旧手順を `handover.md` へ明記すること。
+  3. `handover.md` にも `0.0.0.0:<Port>:5620` 公開理由・`deploy.sh` 据え置き理由・無認証 LAN 露出注意を記載すること。
+- **重要度**: Suggestion
+- **対応方針**: 採用
+- **理由**: `sdd-archive` Step 1〜2 の標準作業で漏れなく対処可能であり、現時点の実装品質やロールバック安全性を阻害するものではないため。
+- **対応コミット**: `sdd-archive` Step 1〜2（`handover.md` 作成にて対応予定）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: `[HOLD-04]` の外部環境制約による `Not verified` 範囲（`DeployScriptTests.fs` 既存 `IT-10`/`IT-16`/`IT-17` 7 件、およびローカル `appsettings.{Development,Production}.json` 起因の `TagBasedVideoManager.Tests` 4〜9 件）と Gate 3 実行前の `test/TagBasedVideoManager.Tests/TestResults/` 残存 `.trx` 対処方針を UAT（Task 4.3）でユーザーへ提示し、承認を得ること（不承認時は差し戻す）
+- **保留指摘（申し送り）**: [HOLD-01], [HOLD-03], [HOLD-04]
+- **解消済み保留タグ**: なし
+- **次のアクション**: Task 4.2 完了更新・`reviews.md` コミット後に UAT へ進行（Task 4.3）
