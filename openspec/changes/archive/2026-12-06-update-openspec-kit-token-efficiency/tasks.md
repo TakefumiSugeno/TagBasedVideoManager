@@ -22,4 +22,4 @@
 
 - [x] 4.1 (`pg-implementer` / 親) DoD 一括実行: 対象限定 Prettier・`dotnet format` の後、MTP コマンドで `TagBasedVideoManager.Tests` および `TagBasedVideoManager.Renamer.Tests` の全テストをフィルタなし実行し、各プロジェクトの `TestResults/TestRun_<ts>/` へ `.trx` と Cobertura カバレッジを出力する。全テスト 100% Pass（Skip 0 件）、既存 `.NET` カバレッジ回帰なし、スクリプト側の境界値・C2（`DT-01`〜`14`）・PS1/SH パリティ・隔離実 Git E2E（`E2E-01`）の全 Pass を確認する（ライブ `-Gate archive` 通過は UAT 承認後の `sdd-archive` で実施）
 - [x] 4.2 (`se-reviewer`) Apply 完了時 Verify: 公式 `openspec-verify-change`（不在時は `.agents/skills/sdd-apply/references/verify-fallback.md`）により Completeness / Correctness / Coherence / メイン仕様 SSoT 整合 / ロールバック安全性を検証し、`reviews.md` 末尾に `apply-verify` (`LGTM: true`) を記録・コミットする
-- [ ] 4.3 (親) 受け入れ基準達成状況・DoD エビデンス（出力先パス含む）・Apply Verify 結果・動作確認手順の 4 項目をユーザーへ提示し、UAT 承認を依頼する
+- [x] 4.3 (親) 受け入れ基準達成状況・DoD エビデンス（出力先パス含む）・Apply Verify 結果・動作確認手順の 4 項目をユーザーへ提示し、UAT 承認を依頼する
