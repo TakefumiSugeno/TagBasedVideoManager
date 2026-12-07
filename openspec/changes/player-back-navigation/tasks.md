@@ -2,9 +2,9 @@
 
 ## 1. 動画プレイヤーの History API 状態機械と基本ブラウザバック制御
 
-- [ ] 1.1 `qa-tester`: `test/TagBasedVideoManager.Tests/E2E/PlayerBackNavigationE2ETests.fs` を新規作成して `test/TagBasedVideoManager.Tests/TagBasedVideoManager.Tests.fsproj` の `<Compile Include="E2E\PlayerBackNavigationE2ETests.fs" />` へ登録し、Group 1 の全ケース（`E2E-01`〜`E2E-05`, `E2E-12`〜`E2E-14`：モバイル `390x844` / デスクトップ `1280x800`、同一サーバー遷移元ルートおよび直接起動 `history.length === 1`、V8 CDP カバレッジ収集組み込み）の先行 Red E2E テストを実装し、`dotnet test --filter FullyQualifiedName~PlayerBackNavigationE2ETests` で意図通り失敗（Red）することを確認する
-- [ ] 1.2 `pg-implementer`: `src/TagBasedVideoManager/wwwroot/app.js` に世代トークン・フォールバックタイマー・プレーンオブジェクト判定・構造化診断ログを備えた History API 状態機械一式（`getSafeHistoryState`, `pushPlayerHistoryState`, `clearPlayerHistoryFlag`, `closeVideoInternal` [`removeAttribute("src")` + `load()`], `closeVideo`, `handlePopState`, `playVideo` 連携、`init()` クリーンアップ＆`popstate` 登録）を実装し、`src/TagBasedVideoManager/wwwroot/index.html` の `/app.js?v=5` を `/app.js?v=6` へ更新する。Prettier（`app.js`, `index.html`）実行後、Group 1 の E2E テストがすべて Pass（Green）することを確認する
-- [ ] 1.3 Group 1 の批判的レビュー（`qa-reviewer` / `pg-reviewer`）を実施し、`reviews.md` 記録後に `pwsh ./openspec/scripts/verify-gate.ps1 -Gate apply -ChangeName "player-back-navigation"` の PASSED を確認する
+- [x] 1.1 `qa-tester`: `test/TagBasedVideoManager.Tests/E2E/PlayerBackNavigationE2ETests.fs` を新規作成して `test/TagBasedVideoManager.Tests/TagBasedVideoManager.Tests.fsproj` の `<Compile Include="E2E\PlayerBackNavigationE2ETests.fs" />` へ登録し、Group 1 の全ケース（`E2E-01`〜`E2E-05`, `E2E-12`〜`E2E-14`：モバイル `390x844` / デスクトップ `1280x800`、同一サーバー遷移元ルートおよび直接起動 `history.length === 1`、V8 CDP カバレッジ収集組み込み）の先行 Red E2E テストを実装し、`dotnet test --filter FullyQualifiedName~PlayerBackNavigationE2ETests` で意図通り失敗（Red）することを確認する
+- [x] 1.2 `pg-implementer`: `src/TagBasedVideoManager/wwwroot/app.js` に世代トークン・フォールバックタイマー・プレーンオブジェクト判定・構造化診断ログを備えた History API 状態機械一式（`getSafeHistoryState`, `pushPlayerHistoryState`, `clearPlayerHistoryFlag`, `closeVideoInternal` [`removeAttribute("src")` + `load()`], `closeVideo`, `handlePopState`, `playVideo` 連携、`init()` クリーンアップ＆`popstate` 登録）を実装し、`src/TagBasedVideoManager/wwwroot/index.html` の `/app.js?v=5` を `/app.js?v=6` へ更新する。Prettier（`app.js`, `index.html`）実行後、Group 1 の E2E テストがすべて Pass（Green）することを確認する
+- [x] 1.3 Group 1 の批判的レビュー（`qa-reviewer` / `pg-reviewer`）を実施し、`reviews.md` 記録後に `pwsh ./openspec/scripts/verify-gate.ps1 -Gate apply -ChangeName "player-back-navigation"` の PASSED を確認する
 
 ## 2. エッジケース・障害耐性（`handleVideoError` 競合・遅延 `popstate`・API 例外）および SemVer 更新
 

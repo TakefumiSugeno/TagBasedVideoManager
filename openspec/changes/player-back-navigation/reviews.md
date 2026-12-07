@@ -117,3 +117,86 @@
 - **LGTM**: true
 - **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 1 件 / `Suggestion`: 1 件
 - **保留指摘（申し送り）**: なし
+
+---
+
+## Group 1 Cycle 1 — pg-reviewer (Apply §2/§3)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 1
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§2・§3 のみ）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+
+### 1. 挑戦的設問への回答（§2・§3）
+
+- **§2（暗黙の仮定・例外握りつぶし）**: 例外の握りつぶしなし。全 3 History API 経路および 500ms タイマー・Zombie `popstate`・進む抑止の構造化ログ出力を確認。`playVideo(video)` の `id` 存在ガードと `history.length` 参照保護の軽微な改善点を抽出。
+- **§3（コード削減・簡素化リファクタ案）**: `window.history` ガード・`try/catch`・`idle` リセットの重複を `runHistoryApi` / `resetPlayerHistory` へ集約することで約 30% 削減可能と提案。
+
+### 2. 指摘事項
+
+1. **[Minor] [HOLD-01] `playVideo(video)` の `id` 存在ガード不足および `handleHistoryApiError` の `history.length` 参照保護** → **対応方針: 採用**（Group 1 Cycle 1 の修正時にあわせて反映し解消）
+2. **[Suggestion] [HOLD-02] History 制御ヘルパー群の重複排除と約 30% コード削減リファクタ提案** → **対応方針: 採用**（Group 1 Cycle 1 の修正時に `runHistoryApi` / `resetPlayerHistory` へ集約して解消）
+
+### 3. 判定
+
+- **LGTM**: true
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 1 件 / `Suggestion`: 1 件
+- **保留指摘（申し送り）**: なし（Group 1 修正で同時解消予定）
+
+---
+
+## Group 1 Cycle 1 — qa-reviewer (Apply §1 Adversarial QA & Test Review)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 1
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§1） / `openspec/templates/checklist_apply_test.md`
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `test/TagBasedVideoManager.Tests/E2E/PlayerBackNavigationE2ETests.fs`
+
+### 1. 挑戦的設問への回答および Adversarial QA 結果
+
+- **Adversarial QA（Node.js `vm` 破壊テスト 9 ケース実行、実行後スクラッチ削除済み）**: 4/9 Pass、**5/9 Fail（バグ検出）** — `CASE-02`（`init()` 時 `history.state` getter 例外）、`CASE-03`（`pushState` 欠落時の `closing_back` 永久スタック）、`CASE-04`（`staleBackCount > 0` 時の `history.state` getter 例外）、`CASE-05`（`closeVideoInternal()` メディア例外時の状態未クリア）、`CASE-09`（700ms 遅延回復後の `v2` 閉鎖時に一覧へ旧 `videoPlayerOpen: true` 残存）。
+- **テストレビュー**: トートロジーなし。一方、`E2E-01 (Desktop)` の `playbackError === null` 直接検証漏れ（ミューテーション死角）、`E2E-14` L928 の固定 `WaitForTimeoutAsync(400.0f)`、`E2E-05` の管理ドロワー (`drawerOpen`) 検証漏れを検出。
+
+### 2. 指摘事項
+
+1. **[Major] 700ms 遅延 `popstate` 回復後に `v2` を閉じると一覧画面の `history.state` に旧 `videoPlayerOpen: true` が残存（`CASE-09`）** → **対応方針: 採用**（`app.js` 修正）
+2. **[Major] `init()` および `handlePopState()` での `window.history.state` 直接参照が `try/catch` 未保護（`CASE-02` / `CASE-04`）** → **対応方針: 採用**（`app.js` 修正）
+3. **[Major] `pushPlayerHistoryState()` で `pushState` 非関数時に `closing_back` から復帰できず永久スタック（`CASE-03`）** → **対応方針: 採用**（`app.js` 修正）
+4. **[Minor] `closeVideoInternal()` のメディア解放例外時に `selectedVideo` / `playbackError` がクリアされない（`CASE-05`）** → **対応方針: 採用**（`app.js` 修正）
+5. **[Major] `E2E-01 (Desktop)` の `playbackError` クリア検証死角・`E2E-14` の固定スリープ・`E2E-05` の管理ドロワー欠落** → **対応方針: 採用**（`PlayerBackNavigationE2ETests.fs` 修正）
+
+### 3. 判定
+
+- **LGTM**: false
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 4 件 / `Minor`: 1 件 / `Suggestion`: 0 件
+- **保留指摘（申し送り）**: なし
+
+---
+
+## Group 1 Cycle 2 — qa-reviewer (Apply §1 Adversarial QA & Test Review)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 1（Cycle 2 差分限定再レビュー）
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§1） / `openspec/templates/checklist_apply_test.md`
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `test/TagBasedVideoManager.Tests/E2E/PlayerBackNavigationE2ETests.fs`
+
+### 1. 挑戦的設問への回答および Adversarial QA 結果
+
+- **Adversarial QA（Node.js `vm` 破壊テスト 11 ケース再実行、実行後スクラッチ削除済み）**: **11/11 Pass（堅牢 / 落とせず）** — Cycle 1 失敗 5 ケース（`CASE-02`/`03`/`04`/`05`/`09`）に加え、二重障害（`CASE-10`）・不正引数（`CASE-07` 拡張）・`closing_back` 連続開閉（`CASE-11`）すべて堅牢性を確認。
+- **テストレビュー**: `E2E-01 (Desktop)` の `playbackError === null` 直接検証、`E2E-05` の `drawerOpen` ＆ `playVideo(undefined)` 追加、および `WaitForTimeoutAsync` の全廃（0 件）を確認。
+
+### 2. 指摘事項
+
+なし（Cycle 1 の全指摘が解消済み）
+
+### 3. 判定
+
+- **LGTM**: true
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 0 件 / `Suggestion`: 0 件
+- **保留指摘（申し送り）**: なし
