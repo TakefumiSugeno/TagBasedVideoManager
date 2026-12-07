@@ -96,6 +96,10 @@ function videoManager() {
 
     playbackError: null, // 再生エラー情報 { isLongFilename: bool, message: string, filePath: string, bytes: number }
 
+    playbackSeq: 0,
+
+    activePlaybackId: null,
+
     playerHistoryState: "idle", // "idle" | "open" | "closing_back"
 
     playerTokenSeq: 0,
@@ -1266,6 +1270,7 @@ function videoManager() {
       );
 
       this.selectedVideo = video;
+      this.activePlaybackId = ++this.playbackSeq;
 
       if (this.playerHistoryState === "idle") {
         this.pushPlayerHistoryState();
@@ -1296,6 +1301,7 @@ function videoManager() {
       } finally {
         this.selectedVideo = null;
         this.playbackError = null;
+        this.activePlaybackId = null;
       }
     },
 
@@ -1384,33 +1390,43 @@ function videoManager() {
       if (this.playbackError) return; // 多重発火抑止ガード
       if (!event || !event.target || !event.target.src) return;
 
+      const targetVideoId = this.selectedVideo.id;
+      const targetPlaybackId = this.activePlaybackId;
+      const isStale = () =>
+        !this.selectedVideo ||
+        this.selectedVideo.id !== targetVideoId ||
+        this.activePlaybackId !== targetPlaybackId;
+
       try {
-        const streamUrl = `/api/videos/${this.selectedVideo.id}/stream`;
-        const res = await fetch(streamUrl, {
+        const streamUrl = `/api/videos/${targetVideoId}/stream`;
+        const res = await fetchWithTimeout(streamUrl, {
           headers: { Range: "bytes=0-0" },
+          timeout: 5000,
         });
+        if (isStale()) return;
 
-        if (!this.selectedVideo) return;
-
-        if (res.status === 404) {
+        if (res.status === 404 || res.status === 422) {
           const data = await res.json().catch(() => null);
-          this.playbackError = {
-            isNotFound: true,
-            message:
-              (data && (data.message || data.error)) ||
-              "動画ファイルが見つかりません。",
-            filePath: (data && data.filePath) || this.selectedVideo.filePath,
-          };
-          this.showToast(
-            "⚠️ 動画ファイルが見つかりません。ファイルが移動または削除された可能性があります。",
-            "error",
-            this.playbackError.filePath,
-          );
-          return;
-        }
+          if (isStale()) return;
 
-        if (res.status === 422) {
-          const data = await res.json().catch(() => null);
+          const filePath =
+            (data && data.filePath) || this.selectedVideo.filePath;
+          const serverMessage = data && (data.message || data.error);
+
+          if (res.status === 404) {
+            this.playbackError = {
+              isNotFound: true,
+              message: serverMessage || "動画ファイルが見つかりません。",
+              filePath,
+            };
+            this.showToast(
+              "⚠️ 動画ファイルが見つかりません。ファイルが移動または削除された可能性があります。",
+              "error",
+              filePath,
+            );
+            return;
+          }
+
           if (data && data.code === "FILE_NAME_TOO_LONG") {
             const calculatedBytes =
               data.bytes ||
@@ -1420,16 +1436,15 @@ function videoManager() {
             this.playbackError = {
               isLongFilename: true,
               message:
-                data.message ||
-                data.error ||
+                serverMessage ||
                 "ファイル名がLinuxの255バイト制限を超過しています。",
-              filePath: data.filePath || this.selectedVideo.filePath,
+              filePath,
               bytes: calculatedBytes,
             };
             this.showToast(
               "⚠️ Linux 255バイト制限超過のため再生できません。ファイル名を短縮してください。",
               "error",
-              this.playbackError.filePath,
+              filePath,
             );
             return;
           }
@@ -1439,6 +1454,7 @@ function videoManager() {
           this.showToast("⚠️ 動画の再生中にエラーが発生しました。", "error");
         }
       } catch (e) {
+        if (isStale()) return;
         console.error("Error checking video stream:", e);
         this.showToast("⚠️ 動画の再生中にエラーが発生しました。", "error");
       }

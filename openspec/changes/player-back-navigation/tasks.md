@@ -8,9 +8,9 @@
 
 ## 2. エッジケース・障害耐性（`handleVideoError` 競合・遅延 `popstate`・API 例外）および SemVer 更新
 
-- [ ] 2.1 `qa-tester`: `test_plan.md` の Group 2 全ケース（`E2E-06`: 120ms 遅延ラップによる高速再タップ＆即再閉鎖、`E2E-07`: リロード時クリーンアップ、`E2E-08`: 進む操作の自動再再生抑止、`E2E-09`: `pushState`/`replaceState`/`back` 各 `SecurityError` 注入、`E2E-10`: 700ms 遅延ラップによる 500ms タイマー回復＋遅延 Zombie `popstate` 破棄、`E2E-11`: `handleVideoError` 遅延中のブラウザバック→別動画再生競合、`DT-01`〜`DT-15` 網羅）を `PlayerBackNavigationE2ETests.fs` へ追加し、`VersionApiTests.fs` / `VersionE2ETests.fs` の期待バージョンを `0.4.0` / `v0.4.0` に更新して失敗（Red）を確認する
-- [ ] 2.2 `pg-implementer`: `src/TagBasedVideoManager/wwwroot/app.js` の `handleVideoError` に `AbortController`（5 秒タイムアウト）および対象 `video.id` 一致ガードを追加し、Group 2 のエッジケース要件を満たす調整・リファクタリングを行った上で、`src/TagBasedVideoManager/TagBasedVideoManager.fsproj` の `<Version>` を `0.4.0` に更新する。Prettier（`app.js`, `index.html`）および `dotnet format` 実行後、Group 2 を含む全関連テスト（`PlayerBackNavigationE2ETests`, `VersionApiTests`, `VersionE2ETests`）の Pass（Green）を確認する
-- [ ] 2.3 Group 2 の批判的レビュー（`qa-reviewer` / `pg-reviewer`）を実施し、`reviews.md` 記録後に `pwsh ./openspec/scripts/verify-gate.ps1 -Gate apply -ChangeName "player-back-navigation"` の PASSED を確認する
+- [x] 2.1 `qa-tester`: `test_plan.md` の Group 2 全ケース（`E2E-06`: 120ms 遅延ラップによる高速再タップ＆即再閉鎖、`E2E-07`: リロード時クリーンアップ、`E2E-08`: 進む操作の自動再再生抑止、`E2E-09`: `pushState`/`replaceState`/`back` 各 `SecurityError` 注入、`E2E-10`: 700ms 遅延ラップによる 500ms タイマー回復＋遅延 Zombie `popstate` 破棄、`E2E-11`: `handleVideoError` 遅延中のブラウザバック→別動画再生競合、`DT-01`〜`DT-15` 網羅）を `PlayerBackNavigationE2ETests.fs` へ追加し、`VersionApiTests.fs` / `VersionE2ETests.fs` の期待バージョンを `0.4.0` / `v0.4.0` に更新して失敗（Red）を確認する
+- [x] 2.2 `pg-implementer`: `src/TagBasedVideoManager/wwwroot/app.js` の `handleVideoError` に `AbortController`（5 秒タイムアウト）および対象 `video.id` 一致ガードを追加し、Group 2 のエッジケース要件を満たす調整・リファクタリングを行った上で、`src/TagBasedVideoManager/TagBasedVideoManager.fsproj` の `<Version>` を `0.4.0` に更新する。Prettier（`app.js`, `index.html`）および `dotnet format` 実行後、Group 2 を含む全関連テスト（`PlayerBackNavigationE2ETests`, `VersionApiTests`, `VersionE2ETests`）の Pass（Green）を確認する
+- [x] 2.3 Group 2 の批判的レビュー（`qa-reviewer` / `pg-reviewer`）を実施し、`reviews.md` 記録後に `pwsh ./openspec/scripts/verify-gate.ps1 -Gate apply -ChangeName "player-back-navigation"` の PASSED を確認する
 
 ## 3. DoD 一括実行・Apply 完了時 Verify・UAT 提示
 

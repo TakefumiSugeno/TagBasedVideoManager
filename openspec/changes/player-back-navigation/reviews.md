@@ -200,3 +200,109 @@
 - **LGTM**: true
 - **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 0 件 / `Suggestion`: 0 件
 - **保留指摘（申し送り）**: なし
+
+---
+
+## Group 2 Cycle 1 — pg-reviewer (Apply §2/§3)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 2
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§2・§3 のみ）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/TagBasedVideoManager.fsproj`
+
+### 1. 挑戦的設問への回答（§2・§3）
+
+- **§2（暗黙の仮定）**: `handleVideoError` が History 層の `activePlayerToken` を再生セッション識別子に流用しているため、`closing_back` 高速再タップ時の `activePlayerToken` 昇格（`null -> 新トークン`）で現在動画の正当な 404/422 エラーが握りつぶされる、また `SecurityError` 環境での同一動画再オープンや `v1 -> v2 -> v1` で旧エラー混入を防げない重大欠陥を指摘。
+- **§3（コード削減案）**: 404/422 の `res.json()`・`isStale()`・`filePath` 解決統合により `handleVideoError` を約 28% 削減可能と提案。
+
+### 2. 指摘事項
+
+1. **[Major] `handleVideoError` での `activePlayerToken` 流用による正当エラー握りつぶしとセッション競合** → **対応方針: 採用**（専用の `playbackSeq` / `activePlaybackId` を導入して分離）
+2. **[Suggestion] `handleVideoError` の 404/422 重複処理統合による約 28% コード削減リファクタ** → **対応方針: 採用**（指摘 1 と同時適用）
+
+### 3. 判定
+
+- **LGTM**: false
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 1 件 / `Minor`: 0 件 / `Suggestion`: 1 件
+- **保留指摘（申し送り）**: なし
+
+---
+
+## Group 2 Cycle 1 — qa-reviewer (Apply §1 Adversarial QA & Test Review)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 2
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§1） / `openspec/templates/checklist_apply_test.md`
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/TagBasedVideoManager.fsproj`, `test/TagBasedVideoManager.Tests/E2E/PlayerBackNavigationE2ETests.fs`, `VersionApiTests.fs`, `VersionE2ETests.fs`
+
+### 1. 挑戦的設問への回答および Adversarial QA 結果
+
+- **Adversarial QA（Node.js `vm` 破壊テスト 7 ケース実行、実行後スクラッチ削除済み）**: 4/7 Pass、**3/7 Fail（バグ検出）** — `G2-CASE-01`（`closing_back` 高速再タップ 404 握りつぶし）、`G2-CASE-02`（遅延 `popstate` 再保護 404 握りつぶし）、`G2-CASE-03`（`SecurityError` 環境同一動画再オープン旧エラー割り込み）。
+- **テストレビュー**: `E2E-07`/`E2E-08` の死んだ `window.fetch` ラッパー残存、`E2E-11` の同一動画再オープン死角、`E2E-06b` の 120ms タイミング依存フレーキーリスクを検出。
+
+### 2. 指摘事項
+
+1. **[Major] `handleVideoError` が `activePlayerToken` に結合しているため正当エラー握りつぶし・同一動画再オープン競合が発生（`G2-CASE-01`/`02`/`03`）** → **対応方針: 採用**（`app.js` 修正）
+2. **[Major] `E2E-07`/`E2E-08` の死んだラッパー削除、`E2E-11` 同一動画再オープン検証追加、`E2E-06b` の決定論化** → **対応方針: 採用**（`PlayerBackNavigationE2ETests.fs` 修正）
+
+### 3. 判定
+
+- **LGTM**: false
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 2 件 / `Minor`: 0 件 / `Suggestion`: 0 件
+- **保留指摘（申し送り）**: なし
+
+---
+
+## Group 2 Cycle 2 — pg-reviewer (Apply §2/§3)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 2（Cycle 2 差分限定再レビュー）
+- **レビュアー**: pg (pg-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§2・§3 のみ）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/TagBasedVideoManager.fsproj`
+
+### 1. 挑戦的設問への回答（§2・§3）
+
+- **§2（暗黙の仮定・例外）**: 独立した `playbackSeq` / `activePlaybackId` の導入により、`closing_back` 高速再タップ時の正当 404/422 エラー握りつぶし・`SecurityError` 環境同一動画再オープン競合・連続視聴往復競合がすべて解消されたことを確認。
+- **§3（コード削減・簡素化）**: `handleVideoError` の 404/422 重複処理統合（`res.json()`・`isStale()`・`filePath`/`serverMessage` 解決）が反映されたことを確認。
+
+### 2. 指摘事項
+
+なし（Cycle 1 の全指摘が解消済み）
+
+### 3. 判定
+
+- **LGTM**: true
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 0 件 / `Suggestion`: 0 件
+- **保留指摘（申し送り）**: なし
+
+---
+
+## Group 2 Cycle 2 — qa-reviewer (Apply §1 Adversarial QA & Test Review)
+
+- **日時**: 2026-12-07
+- **フェーズ**: apply
+- **タスク**: Group 2（Cycle 2 差分限定再レビュー）
+- **レビュアー**: qa (qa-reviewer)
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md`（§1） / `openspec/templates/checklist_apply_test.md`
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/TagBasedVideoManager.fsproj`, `test/TagBasedVideoManager.Tests/E2E/PlayerBackNavigationE2ETests.fs`, `VersionApiTests.fs`, `VersionE2ETests.fs`
+
+### 1. 挑戦的設問への回答および Adversarial QA 結果
+
+- **Adversarial QA（Node.js `vm` 破壊テスト 9 ケース再実行、実行後スクラッチ削除済み）**: **9/9 Pass（堅牢 / 落とせず）** — `G2-CASE-01`〜`03` の完全解消に加え、`AbortError`/422 競合含む全 9 ケースで堅牢性を確認。
+- **テストレビュー**: `E2E-07`/`E2E-08` の未使用ラッパー削除、`E2E-06a` の `originUrl` 復帰確認、`E2E-06b` の手動トリガー決定論化、`E2E-11b` 同一動画再オープン検証追加を確認。
+
+### 2. 指摘事項
+
+なし（Cycle 1 の全指摘が解消済み）
+
+### 3. 判定
+
+- **LGTM**: true
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 0 件 / `Suggestion`: 0 件
+- **保留指摘（申し送り）**: なし

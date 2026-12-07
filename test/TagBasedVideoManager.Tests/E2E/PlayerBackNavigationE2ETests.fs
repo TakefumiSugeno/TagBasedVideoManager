@@ -969,3 +969,653 @@ type PlayerBackNavigationE2ETests (output: ITestOutputHelper) =
                 assertOnOrigin page originUrl
             }
         )
+
+    // =========================================================================
+    // E2E-06: 閉鎖直後の高速再タップおよび即再閉鎖でも状態が破綻しない (DT-11, DT-02, DT-14, DT-03)
+    // =========================================================================
+
+    [<Fact>]
+    member _.``E2E-06 (Mobile 390x844): 120ms遅延history.back下で閉鎖直後の高速再タップおよび即再閉鎖でも状態が破綻しない`` () =
+        task {
+            // (a) 閉鎖直後（popstate到着前）の高速再タップ -> 遅延popstateで閉じず、次のGoBackAsync 1回で閉じる (DT-11, DT-02)
+            do! runBrowserTest true "E2E-06a_Mobile_RapidReopen" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.__pbnPopstateCount = 0;
+                        window.addEventListener('popstate', () => { window.__pbnPopstateCount++; });
+                        const origBack = window.history.back.bind(window.history);
+                        window.history.back = function() {
+                            setTimeout(() => origBack(), 120);
+                        };
+                    }""")
+
+                    let card1 = page.Locator("div[x-show=\"mobileViewMode === 'grid'\"] h3:has-text('Alpha_Sample_Video_1.mp4')").First
+                    let card2 = page.Locator("div[x-show=\"mobileViewMode === 'grid'\"] h3:has-text('Beta_Sample_Video_2.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    let! title1 = getPlayerTitleText page
+                    title1 |> should equal "Alpha_Sample_Video_1.mp4"
+
+                    // UI 閉鎖（120ms 後に real history.back が発火）直後に動画2を素早くタップ
+                    let mobileCloseBtn = playerModal.Locator("button[title='プレイヤーを閉じる']").First
+                    do! mobileCloseBtn.ClickAsync()
+                    let! _ = card2.EvaluateAsync("el => el.click()")
+
+                    let! _ = page.WaitForFunctionAsync("() => document.querySelector(\"div[x-show='selectedVideo !== null'] h3\")?.textContent?.trim() === 'Beta_Sample_Video_2.mp4'")
+
+                    // 遅延 popstate が到着し、かつ動画2が閉じずに再保護されていること
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnPopstateCount >= 1 && Boolean(window.history.state && window.history.state.videoPlayerOpen === true)")
+                    let! isVisibleAfterPop = playerModal.IsVisibleAsync()
+                    isVisibleAfterPop |> should equal true
+                    let! titleAfterPop = getPlayerTitleText page
+                    titleAfterPop |> should equal "Beta_Sample_Video_2.mp4"
+
+                    // 次の 1 回の GoBackAsync() で正常に閉じて一覧へ戻る
+                    let! _ = page.GoBackAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                    assertOnAppRoot page url
+                    let! flagAfter = getVideoPlayerOpenFlag page
+                    flagAfter |> should equal false
+
+                    // さらにもう 1 回の GoBackAsync() で遷移元ページへ戻る（余分な履歴段が重複積みされていないこと）
+                    let! _ = page.GoBackAsync()
+                    assertOnOrigin page originUrl
+                }
+            )
+
+            // (b) 閉鎖→即別動画タップ→popstate到着前に即再閉鎖しても過剰バックせず一覧にとどまる (DT-14, DT-03)
+            do! runBrowserTest true "E2E-06b_Mobile_RapidReclose" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.__pbnBackCallCount = 0;
+                        window.__pbnPopstateCount = 0;
+                        window.__releaseDelayedBack = null;
+                        window.addEventListener('popstate', () => { window.__pbnPopstateCount++; });
+                        const origBack = window.history.back.bind(window.history);
+                        window.history.back = function() {
+                            window.__pbnBackCallCount++;
+                            window.__releaseDelayedBack = () => origBack();
+                        };
+                    }""")
+
+                    let card1 = page.Locator("div[x-show=\"mobileViewMode === 'grid'\"] h3:has-text('Alpha_Sample_Video_1.mp4')").First
+                    let card2 = page.Locator("div[x-show=\"mobileViewMode === 'grid'\"] h3:has-text('Beta_Sample_Video_2.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+
+                    let mobileCloseBtn = playerModal.Locator("button[title='プレイヤーを閉じる']").First
+                    do! mobileCloseBtn.ClickAsync()
+                    let! _ = page.WaitForFunctionAsync("() => typeof window.__releaseDelayedBack === 'function' && window.__pbnBackCallCount === 1")
+
+                    // popstate 到着前に別動画タップ → 即座に再閉鎖 (DT-11 -> DT-14)
+                    let! _ = card2.EvaluateAsync("el => el.click()")
+                    let! _ = page.WaitForFunctionAsync("() => document.querySelector(\"div[x-show='selectedVideo !== null'] h3\")?.textContent?.trim() === 'Beta_Sample_Video_2.mp4'")
+
+                    let! _ = mobileCloseBtn.EvaluateAsync("btn => btn.click()")
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+
+                    // まだ popstate 未到着の間も history.back() は 1 回のみであること
+                    let! popCountBeforeRelease = page.EvaluateAsync<int>("() => window.__pbnPopstateCount")
+                    popCountBeforeRelease |> should equal 0
+                    let! backCountBeforeRelease = page.EvaluateAsync<int>("() => window.__pbnBackCallCount")
+                    backCountBeforeRelease |> should equal 1
+
+                    // 手動トリガーで本物の遅延 history.back() を解放 (DT-03)
+                    let! _ = page.EvaluateAsync("() => window.__releaseDelayedBack()")
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnPopstateCount >= 1 && !(window.history.state && window.history.state.videoPlayerOpen === true)")
+
+                    let! backCount = page.EvaluateAsync<int>("() => window.__pbnBackCallCount")
+                    backCount |> should equal 1
+                    assertOnAppRoot page url
+
+                    // 1 回の GoBackAsync() で遷移元ページへ戻る
+                    let! _ = page.GoBackAsync()
+                    assertOnOrigin page originUrl
+                }
+            )
+        } :> Task
+
+    // =========================================================================
+    // E2E-07: プレイヤー表示中のページリロード後に履歴フラグがクリーンアップされ二重積みされない
+    // =========================================================================
+
+    [<Fact>]
+    member _.``E2E-07 (Desktop 1280x800): プレイヤー表示中のページリロード後に履歴フラグがクリーンアップされ再再生後1回バックで閉じる`` () =
+        runBrowserTest false "E2E-07_Desktop_Reload" (fun db -> seedVideos db false) (fun page url ->
+            task {
+                let originUrl = $"{url}/api/ping"
+                do! navigateWithOrigin page originUrl url
+
+                let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                let card2 = page.Locator("h3.video-title-text:has-text('Beta_Sample_Video_2.mp4')").First
+                do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                do! card1.ClickAsync()
+
+                let playerModal = getPlayerModal page
+                do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                let! openBeforeReload = getVideoPlayerOpenFlag page
+                openBeforeReload |> should equal true
+
+                // プレイヤー表示中にリロード
+                let! _ = page.ReloadAsync()
+                let! _ = page.WaitForFunctionAsync("() => typeof window.Alpine !== 'undefined' && typeof Alpine.$data === 'function' && Alpine.$data(document.body).isLoadingVideos === false")
+
+                let! isModalVisibleAfterReload = playerModal.IsVisibleAsync()
+                isModalVisibleAfterReload |> should equal false
+                let! flagAfterReload = getVideoPlayerOpenFlag page
+                flagAfterReload |> should equal false
+
+                // 改めて動画再生 → 1 回の GoBackAsync() で閉じて一覧へ戻る
+                do! card2.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                do! card2.ClickAsync()
+                do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                let! openAfterReopen = getVideoPlayerOpenFlag page
+                openAfterReopen |> should equal true
+
+                let! _ = page.GoBackAsync()
+                do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                assertOnAppRoot page url
+                let! flagAfterBack = getVideoPlayerOpenFlag page
+                flagAfterBack |> should equal false
+            }
+        )
+
+    // =========================================================================
+    // E2E-08: プレイヤー閉鎖後のブラウザ進む操作で動画が自動再再生されない (DT-05)
+    // =========================================================================
+
+    [<Fact>]
+    member _.``E2E-08 (Desktop 1280x800): プレイヤー閉鎖後のブラウザ進む操作で動画が自動再再生されずvideoPlayerOpenがクリーンアップされる`` () =
+        runBrowserTest false "E2E-08_Desktop_Forward" (fun db -> seedVideos db false) (fun page url ->
+            task {
+                let originUrl = $"{url}/api/ping"
+                do! navigateWithOrigin page originUrl url
+
+                let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                do! card1.ClickAsync()
+
+                let playerModal = getPlayerModal page
+                do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                let! openBeforeClose = getVideoPlayerOpenFlag page
+                openBeforeClose |> should equal true
+
+                // UI 閉鎖
+                let desktopCloseBtn = playerModal.Locator("button[title='閉じる']").First
+                do! desktopCloseBtn.ClickAsync()
+                do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                let! _ = page.WaitForFunctionAsync("() => !(window.history.state && window.history.state.videoPlayerOpen === true)")
+
+                // ブラウザ「進む」を実行
+                let! _ = page.GoForwardAsync()
+                let! _ = page.WaitForFunctionAsync("() => !(window.history.state && window.history.state.videoPlayerOpen === true)")
+
+                assertOnAppRoot page url
+                let! isModalVisible = playerModal.IsVisibleAsync()
+                isModalVisible |> should equal false
+                let! hasMainPlayer = page.EvaluateAsync<bool>("() => document.getElementById('mainPlayer') !== null")
+                hasMainPlayer |> should equal false
+                let! flagAfterForward = getVideoPlayerOpenFlag page
+                flagAfterForward |> should equal false
+                let! isListVisible = card1.IsVisibleAsync()
+                isListVisible |> should equal true
+            }
+        )
+
+    // =========================================================================
+    // E2E-09: History API 例外 (pushState / replaceState / back) 時も再生と閉鎖が継続できる (DT-15)
+    // =========================================================================
+
+    [<Fact>]
+    member _.``E2E-09 (Desktop 1280x800): pushState・replaceState・back各APIのSecurityError注入時も再生・UI閉鎖が継続し構造化console.warnが出力される`` () =
+        task {
+            let installWarnCapture (page: IPage) =
+                page.EvaluateAsync("""() => {
+                    window.__pbnWarnLogs = [];
+                    const origWarn = console.warn.bind(console);
+                    console.warn = function(...args) {
+                        try {
+                            const msg = String(args[0] ?? '');
+                            const meta = args[1] && typeof args[1] === 'object' ? args[1] : null;
+                            window.__pbnWarnLogs.push({
+                                msg: msg,
+                                action: meta ? (meta.action ?? null) : null,
+                                state: meta ? (meta.state ?? null) : null,
+                                videoId: meta ? (meta.videoId ?? null) : null
+                            });
+                        } catch (_) {}
+                        return origWarn(...args);
+                    };
+                }""")
+
+            // 1. pushState が SecurityError を送出する場合
+            do! runBrowserTest false "E2E-09_PushStateError" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+                    let pageErrors = ResizeArray<string>()
+                    page.PageError.AddHandler(fun _ err -> pageErrors.Add(err))
+                    let! _ = installWarnCapture page
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.history.pushState = function() {
+                            throw new DOMException('pushState blocked', 'SecurityError');
+                        };
+                    }""")
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    let! hasWarn = page.EvaluateAsync<bool>("() => window.__pbnWarnLogs.some(w => w.msg.includes('[playerHistory] History API failed') && w.action === 'pushState' && w.videoId === 'v_pbn_1')")
+                    hasWarn |> should equal true
+
+                    // UI で閉じられること（DT-15）
+                    let desktopCloseBtn = playerModal.Locator("button[title='閉じる']").First
+                    do! desktopCloseBtn.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                    pageErrors.Count |> should equal 0
+                }
+            )
+
+            // 2. replaceState が SecurityError を送出する場合（進む操作時のクリーンアップ経路）
+            do! runBrowserTest false "E2E-09_ReplaceStateError" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+                    let pageErrors = ResizeArray<string>()
+                    page.PageError.AddHandler(fun _ err -> pageErrors.Add(err))
+                    let! _ = installWarnCapture page
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+
+                    let desktopCloseBtn = playerModal.Locator("button[title='閉じる']").First
+                    do! desktopCloseBtn.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                    let! _ = page.WaitForFunctionAsync("() => !(window.history.state && window.history.state.videoPlayerOpen === true)")
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.history.replaceState = function() {
+                            throw new DOMException('replaceState blocked', 'SecurityError');
+                        };
+                    }""")
+
+                    // 「進む」で残存 videoPlayerOpen エントリに到達し replaceState が呼ばれる
+                    let! _ = page.GoForwardAsync()
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnWarnLogs.some(w => w.msg.includes('[playerHistory] History API failed') && w.action === 'replaceState')")
+
+                    let! isModalVisible = playerModal.IsVisibleAsync()
+                    isModalVisible |> should equal false
+                    pageErrors.Count |> should equal 0
+                }
+            )
+
+            // 3. back が SecurityError を送出する場合
+            do! runBrowserTest false "E2E-09_BackError" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+                    let pageErrors = ResizeArray<string>()
+                    page.PageError.AddHandler(fun _ err -> pageErrors.Add(err))
+                    let! _ = installWarnCapture page
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.history.back = function() {
+                            throw new DOMException('back blocked', 'SecurityError');
+                        };
+                    }""")
+
+                    let desktopCloseBtn = playerModal.Locator("button[title='閉じる']").First
+                    do! desktopCloseBtn.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+
+                    let! hasWarn = page.EvaluateAsync<bool>("() => window.__pbnWarnLogs.some(w => w.msg.includes('[playerHistory] History API failed') && w.action === 'back')")
+                    hasWarn |> should equal true
+                    pageErrors.Count |> should equal 0
+
+                    // 安全フォールバック後も別動画の再生と閉鎖が継続できること
+                    let card2 = page.Locator("h3.video-title-text:has-text('Beta_Sample_Video_2.mp4')").First
+                    do! card2.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    do! desktopCloseBtn.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                }
+            )
+        } :> Task
+
+    // =========================================================================
+    // E2E-10: 500ms フォールバックタイマー回復 + 遅延 Zombie popstate 破棄 (DT-01, DT-07)
+    // =========================================================================
+
+    [<Fact>]
+    member _.``E2E-10 (Desktop 1280x800): 700ms遅延history.backで500msタイマー回復後に遅延Zombie popstateが破棄され新動画が保護される`` () =
+        task {
+            // (a) タイマー回復後に別動画オープン中 (DT-01)
+            do! runBrowserTest false "E2E-10a_Desktop_ZombieOpen" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.__pbnPopstateCount = 0;
+                        window.__pbnWarnMessages = [];
+                        window.addEventListener('popstate', () => { window.__pbnPopstateCount++; });
+                        const origWarn = console.warn.bind(console);
+                        console.warn = function(...args) {
+                            window.__pbnWarnMessages.push(String(args[0] ?? ''));
+                            return origWarn(...args);
+                        };
+                        const origBack = window.history.back.bind(window.history);
+                        window.history.back = function() {
+                            setTimeout(() => origBack(), 700);
+                        };
+                    }""")
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    let card2 = page.Locator("h3.video-title-text:has-text('Beta_Sample_Video_2.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+
+                    // UI 閉鎖 → 500ms フォールバックタイマー満了を条件待機
+                    let desktopCloseBtn = playerModal.Locator("button[title='閉じる']").First
+                    do! desktopCloseBtn.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnWarnMessages.some(m => m.includes('[playerHistory] Fallback timer fired before popstate'))")
+
+                    // タイマー回復後（700ms の遅延 popstate 到着前）に動画 2 を開く
+                    do! card2.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+
+                    // 700ms 時点の本物の遅延 Zombie popstate が到着し、破棄ログが出ること
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnPopstateCount >= 1 && window.__pbnWarnMessages.some(m => m.includes('[playerHistory] Ignored stale popstate'))")
+
+                    // 動画 2 が閉じられず保護され、videoPlayerOpen も有効であること
+                    let! isVisible = playerModal.IsVisibleAsync()
+                    isVisible |> should equal true
+                    let! title2 = getPlayerTitleText page
+                    title2 |> should equal "Beta_Sample_Video_2.mp4"
+                    let! openFlag = getVideoPlayerOpenFlag page
+                    openFlag |> should equal true
+
+                    // 次の本物 GoBackAsync() 1 回で閉じて一覧の videoPlayerOpen もクリーンになること
+                    let! _ = page.GoBackAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+                    assertOnAppRoot page url
+                    let! flagAfter = getVideoPlayerOpenFlag page
+                    flagAfter |> should equal false
+                }
+            )
+
+            // (b) タイマー回復後に一覧 (idle) 滞在中へ遅延 Zombie popstate 到着 (DT-07)
+            do! runBrowserTest false "E2E-10b_Desktop_ZombieIdle" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    do! navigateWithOrigin page originUrl url
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.__pbnPopstateCount = 0;
+                        window.__pbnWarnMessages = [];
+                        window.addEventListener('popstate', () => { window.__pbnPopstateCount++; });
+                        const origWarn = console.warn.bind(console);
+                        console.warn = function(...args) {
+                            window.__pbnWarnMessages.push(String(args[0] ?? ''));
+                            return origWarn(...args);
+                        };
+                        const origBack = window.history.back.bind(window.history);
+                        window.history.back = function() {
+                            setTimeout(() => origBack(), 700);
+                        };
+                    }""")
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+                    do! card1.ClickAsync()
+
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+
+                    let desktopCloseBtn = playerModal.Locator("button[title='閉じる']").First
+                    do! desktopCloseBtn.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+
+                    // 500ms タイマー満了 → 700ms 遅延 popstate 到着まで一覧のまま待機
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnWarnMessages.some(m => m.includes('[playerHistory] Fallback timer fired before popstate'))")
+                    let! _ = page.WaitForFunctionAsync("() => window.__pbnPopstateCount >= 1 && window.__pbnWarnMessages.some(m => m.includes('[playerHistory] Ignored stale popstate'))")
+
+                    assertOnAppRoot page url
+                    let! isVisible = playerModal.IsVisibleAsync()
+                    isVisible |> should equal false
+                    let! flagAfter = getVideoPlayerOpenFlag page
+                    flagAfter |> should equal false
+                }
+            )
+        } :> Task
+
+    // =========================================================================
+    // E2E-11: handleVideoError 通信ハング中のブラウザバック→別動画再生で旧エラーが割り込まない
+    // =========================================================================
+
+    [<Fact>]
+    member _.``E2E-11 (Desktop 1280x800): 動画1のstream 404調査通信遅延中にブラウザバックで別動画2や同一動画1を再オープンしても旧エラーが割り込まない`` () =
+        task {
+            // (a) 動画 1 のエラー調査通信ハング中に閉じて別動画 2 を再生
+            do! runBrowserTest false "E2E-11a_Desktop_ErrorFetchRace_OtherVideo" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    let errorFetchStarted = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+                    let releaseDelayed404 = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+                    let delayed404Fulfilled = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                    do! page.RouteAsync("**/api/videos/*/stream", fun route ->
+                        task {
+                            let reqUrl = route.Request.Url
+                            if reqUrl.Contains("/api/videos/v_pbn_1/stream") then
+                                let hasRange, rangeVal = route.Request.Headers.TryGetValue("range")
+                                if hasRange && rangeVal = "bytes=0-0" then
+                                    errorFetchStarted.TrySetResult(true) |> ignore
+                                    let! _ = releaseDelayed404.Task
+                                    try
+                                        try
+                                            do! route.FulfillAsync(RouteFulfillOptions(
+                                                Status = Nullable 404,
+                                                ContentType = "application/json",
+                                                Body = """{"code":"FILE_NOT_FOUND","message":"動画ファイルが見つかりません。","filePath":"/missing/v1.mp4"}"""
+                                            ))
+                                        with _ -> ()
+                                    finally
+                                        delayed404Fulfilled.TrySetResult(true) |> ignore
+                                else
+                                    do! route.FulfillAsync(RouteFulfillOptions(
+                                        Status = Nullable 404,
+                                        ContentType = "application/json",
+                                        Body = """{"code":"FILE_NOT_FOUND","message":"動画ファイルが見つかりません。"}"""
+                                    ))
+                            else
+                                do! route.ContinueAsync()
+                        } :> Task
+                    )
+
+                    do! navigateWithOrigin page originUrl url
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.__v1ErrorFetchSettled = false;
+                        const origFetch = window.fetch.bind(window);
+                        window.fetch = function(input, init) {
+                            const targetUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                            const p = origFetch(input, init);
+                            if (targetUrl.includes('/api/videos/v_pbn_1/stream')) {
+                                return p.finally(() => {
+                                    setTimeout(() => { window.__v1ErrorFetchSettled = true; }, 0);
+                                });
+                            }
+                            return p;
+                        };
+                    }""")
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    let card2 = page.Locator("h3.video-title-text:has-text('Beta_Sample_Video_2.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+
+                    do! card1.ClickAsync()
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    let! _ = errorFetchStarted.Task
+
+                    let! _ = page.GoBackAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+
+                    do! card2.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    let! title2 = getPlayerTitleText page
+                    title2 |> should equal "Beta_Sample_Video_2.mp4"
+
+                    releaseDelayed404.TrySetResult(true) |> ignore
+                    let! _ = delayed404Fulfilled.Task
+                    let! _ = page.WaitForFunctionAsync("() => window.__v1ErrorFetchSettled === true")
+
+                    let errorHeading = playerModal.Locator("text=動画ファイルが見つかりません (HTTP 404)")
+                    let! isErrorOverlayVisible = errorHeading.IsVisibleAsync()
+                    isErrorOverlayVisible |> should equal false
+
+                    let! isPlaybackErrorNull = page.EvaluateAsync<bool>("() => Alpine.$data(document.body).playbackError === null")
+                    isPlaybackErrorNull |> should equal true
+
+                    let! isErrorToastVisible = page.EvaluateAsync<bool>("() => { const d = Alpine.$data(document.body); return Boolean(d.toast && d.toast.show && d.toast.type === 'error'); }")
+                    isErrorToastVisible |> should equal false
+
+                    let! titleStill2 = getPlayerTitleText page
+                    titleStill2 |> should equal "Beta_Sample_Video_2.mp4"
+                }
+            )
+
+            // (b) 動画 1 のエラー調査通信ハング中に閉じて同一動画 1 を再オープン（2回目は正常応答）しても旧 404 が割り込まない
+            do! runBrowserTest false "E2E-11b_Desktop_ErrorFetchRace_SameVideoReopen" (fun db -> seedVideos db false) (fun page url ->
+                task {
+                    let originUrl = $"{url}/api/ping"
+                    let mutable failV1 = true
+                    let errorFetchStarted = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+                    let releaseDelayed404 = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+                    let delayed404Fulfilled = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                    do! page.RouteAsync("**/api/videos/*/stream", fun route ->
+                        task {
+                            let reqUrl = route.Request.Url
+                            if failV1 && reqUrl.Contains("/api/videos/v_pbn_1/stream") then
+                                let hasRange, rangeVal = route.Request.Headers.TryGetValue("range")
+                                if hasRange && rangeVal = "bytes=0-0" then
+                                    errorFetchStarted.TrySetResult(true) |> ignore
+                                    let! _ = releaseDelayed404.Task
+                                    try
+                                        try
+                                            do! route.FulfillAsync(RouteFulfillOptions(
+                                                Status = Nullable 404,
+                                                ContentType = "application/json",
+                                                Body = """{"code":"FILE_NOT_FOUND","message":"動画ファイルが見つかりません。","filePath":"/missing/v1.mp4"}"""
+                                            ))
+                                        with _ -> ()
+                                    finally
+                                        delayed404Fulfilled.TrySetResult(true) |> ignore
+                                else
+                                    do! route.FulfillAsync(RouteFulfillOptions(
+                                        Status = Nullable 404,
+                                        ContentType = "application/json",
+                                        Body = """{"code":"FILE_NOT_FOUND","message":"動画ファイルが見つかりません。"}"""
+                                    ))
+                            else
+                                do! route.ContinueAsync()
+                        } :> Task
+                    )
+
+                    do! navigateWithOrigin page originUrl url
+
+                    let! _ = page.EvaluateAsync("""() => {
+                        window.__v1ErrorFetchCount = 0;
+                        window.__v1FirstErrorFetchSettled = false;
+                        const origFetch = window.fetch.bind(window);
+                        window.fetch = function(input, init) {
+                            const targetUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                            const p = origFetch(input, init);
+                            if (targetUrl.includes('/api/videos/v_pbn_1/stream')) {
+                                const idx = ++window.__v1ErrorFetchCount;
+                                if (idx === 1) {
+                                    return p.finally(() => {
+                                        setTimeout(() => { window.__v1FirstErrorFetchSettled = true; }, 0);
+                                    });
+                                }
+                            }
+                            return p;
+                        };
+                    }""")
+
+                    let card1 = page.Locator("h3.video-title-text:has-text('Alpha_Sample_Video_1.mp4')").First
+                    do! card1.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
+
+                    // 1 回目の動画 1 オープン（404 調査通信をハングさせる）
+                    do! card1.ClickAsync()
+                    let playerModal = getPlayerModal page
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    let! _ = errorFetchStarted.Task
+
+                    // 調査通信ハング中にブラウザバックで閉じる
+                    let! _ = page.GoBackAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Hidden, Timeout = Nullable 5000.0f))
+
+                    // 2 回目は正常応答に切り替え、同一動画 1 を再オープン
+                    failV1 <- false
+                    do! card1.ClickAsync()
+                    do! playerModal.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 5000.0f))
+                    let! titleReopen = getPlayerTitleText page
+                    titleReopen |> should equal "Alpha_Sample_Video_1.mp4"
+
+                    // 1 回目の遅延 404 応答を解放し、完了/中断後の後続処理まで条件待機
+                    releaseDelayed404.TrySetResult(true) |> ignore
+                    let! _ = delayed404Fulfilled.Task
+                    let! _ = page.WaitForFunctionAsync("() => window.__v1FirstErrorFetchSettled === true")
+
+                    // 同一動画 1 の 2 回目再生セッション上に旧 404 エラーが割り込んでいないこと
+                    let errorHeading = playerModal.Locator("text=動画ファイルが見つかりません (HTTP 404)")
+                    let! isErrorOverlayVisible = errorHeading.IsVisibleAsync()
+                    isErrorOverlayVisible |> should equal false
+
+                    let! isPlaybackErrorNull = page.EvaluateAsync<bool>("() => Alpine.$data(document.body).playbackError === null")
+                    isPlaybackErrorNull |> should equal true
+
+                    let! isErrorToastVisible = page.EvaluateAsync<bool>("() => { const d = Alpine.$data(document.body); return Boolean(d.toast && d.toast.show && d.toast.type === 'error'); }")
+                    isErrorToastVisible |> should equal false
+
+                    let! isModalStillVisible = playerModal.IsVisibleAsync()
+                    isModalStillVisible |> should equal true
+                    let! titleStill1 = getPlayerTitleText page
+                    titleStill1 |> should equal "Alpha_Sample_Video_1.mp4"
+                }
+            )
+        } :> Task
