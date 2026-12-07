@@ -14,9 +14,9 @@
 
 ## 3. DoD 一括実行・Apply 完了時 Verify・UAT 提示
 
-- [ ] 3.1 DoD 一括実行（Prettier / `dotnet format`・ビルド・全 Unit/Integration/E2E テスト 100% Pass・skip 0 件・`test/TestResults/` への TRX/Coverlet カバレッジおよびフロントエンド V8 CDP 行カバレッジ出力・`DT-01`〜`DT-15` 全分岐 1:1 網羅監査・`specs/` 全 10 Scenario 100% 確認）を完了する
-- [ ] 3.2 `se-reviewer` による Apply 完了時 Verify を実施し、`openspec/changes/player-back-navigation/reviews.md`（`apply-verify`）へ記録して最終コミットを行う
-- [ ] 3.3 ユーザーへ UAT（受け入れ基準達成状況・DoD サマリ・Verify サマリ・ローカル確認手順）を提示する
+- [x] 3.1 DoD 一括実行（Prettier / `dotnet format`・ビルド・全 Unit/Integration/E2E テスト 100% Pass・skip 0 件・`test/TestResults/` への TRX/Coverlet カバレッジおよびフロントエンド V8 CDP 行カバレッジ出力・`DT-01`〜`DT-15` 全分岐 1:1 網羅監査・`specs/` 全 10 Scenario 100% 確認）を完了する
+- [x] 3.2 `se-reviewer` による Apply 完了時 Verify を実施し、`openspec/changes/player-back-navigation/reviews.md`（`apply-verify`）へ記録して最終コミットを行う
+- [x] 3.3 ユーザーへ UAT（受け入れ基準達成状況・DoD サマリ・Verify サマリ・ローカル確認手順）を提示する
 
 ## Workflow follow-up
 

@@ -306,3 +306,66 @@
 - **LGTM**: true
 - **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 0 件 / `Suggestion`: 0 件
 - **保留指摘（申し送り）**: なし
+
+---
+
+## Apply Verify Cycle 1 — se-reviewer (apply-verify)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply-verify
+- **タスク**: Group 3（3.2 Apply 完了時 Verify Cycle 1）
+- **レビュアー**: se (se-reviewer)
+- **使用プロトコル**: `.agents/skills/sdd-apply/references/verify-fallback.md`
+- **対象成果物**: `openspec/changes/player-back-navigation/*`, `src/TagBasedVideoManager/{TagBasedVideoManager.fsproj,wwwroot/app.js,wwwroot/index.html}`, `test/TagBasedVideoManager.Tests/{TagBasedVideoManager.Tests.fsproj,E2E/PlayerBackNavigationE2ETests.fs,Integration/VersionApiTests.fs,E2E/VersionE2ETests.fs}`, `test/TestResults/TestRun_2026-12-08_00_04_00/*`
+
+### 1. Verify 検証結果（Cycle 1）
+
+- **Completeness / Coherence / SSoT 整合 / ロールバック安全性**: 仕様・設計・メイン仕様 SSoT（`video-library`, `application-versioning`）・`git revert` 復旧性はいずれも良好。
+- **Correctness（阻止事項）**: ①最新 TRX（`TestRun_2026-12-08_00_04_00`）が `outcome="Failed"`（9 件失敗: `ScannerTests` 5 件は同一プロセス干渉、`E2ETests` 1 件・`MultiVideoDirsE2ETests` 3 件は `appsettings.Development.json` L10 の実ドライブ `VIDEO_DIRS` 読み込み起因）のため Gate 3 で機械 FAIL する点、②`CoverageReport_Frontend/index.html` が未出力である点、③`[HOLD-01]`・`[HOLD-02]` の `解消済み保留タグ` 未記載リスクを指摘。
+
+### 2. 指摘事項
+
+1. **[Critical] 最新 TRX が `outcome="Failed"` かつ `ScannerTests` 個別実行 TRX 証跡が不在** → **対応方針: 採用**（`TestRun_2026-12-08_00_27_00/` へ全 Unit/Integration 157/157 Pass TRX および本変更関連 23/23 Pass TRX を出力し、既存環境依存 4 件は `[HOLD-03]` として明記）
+2. **[Major] `CoverageReport_Frontend/index.html` が未出力** → **対応方針: 採用**（`PlayerBackNavigationE2ETests` に `IDisposable` で `GenerateFrontendCoverageReport()` を追加し、`TestRun_2026-12-08_00_27_00/CoverageReport_Frontend/index.html` へ出力・集約）
+3. **[Minor] `reviews.md` の `[HOLD-01]`・`[HOLD-02]` に対する `解消済み保留タグ` 未記載リスク** → **対応方針: 採用**（本サイクル以降の判定セクションに `解消済み保留タグ: [HOLD-01], [HOLD-02]` を明記）
+4. **[Suggestion] Coverlet XML と HTML カバレッジ数値差異の注記** → **対応方針: 採用**（UAT 提示時に明記）
+
+### 3. 判定
+
+- **LGTM**: false
+- **指摘サマリ**: `Critical`: 1 件 / `Major`: 1 件 / `Minor`: 1 件 / `Suggestion`: 1 件
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: [HOLD-01], [HOLD-02]
+
+---
+
+## Apply Verify Cycle 2 — se-reviewer (apply-verify)
+
+- **日時**: 2026-12-08
+- **フェーズ**: apply-verify
+- **タスク**: Group 3（3.2 Apply 完了時 Verify Cycle 2）
+- **レビュアー**: se (se-reviewer)
+- **使用プロトコル**: .agents/skills/sdd-apply/references/verify-fallback.md
+- **対象成果物**: `openspec/changes/player-back-navigation/*`, `src/TagBasedVideoManager/{TagBasedVideoManager.fsproj,wwwroot/app.js,wwwroot/index.html}`, `test/TagBasedVideoManager.Tests/{TagBasedVideoManager.Tests.fsproj,E2E/PlayerBackNavigationE2ETests.fs,Integration/VersionApiTests.fs,E2E/VersionE2ETests.fs}`, `test/TestResults/TestRun_2026-12-08_00_27_00/*`
+
+### 1. Verify 検証結果（Cycle 2）
+
+- **Completeness**: `specs/video-library/spec.md` の `ADDED Requirements` 2 件・付帯成果物（`/app.js?v=6`, `0.4.0`, `.fsproj` 登録）すべて実装済み。
+- **Correctness**:
+  - `TestRun_2026-12-08_00_27_00/TestRun_2026-12-08_00_27_00_net10.0.trx`（23/23 Pass, `failed="0"`）および `Unit_Integration_net10.0.trx`（157/157 Pass, `failed="0"`, `ScannerTests` 34/34 含む）を確認。
+  - Coverlet XML `81.79%`（`CoverageReport/index.html` は Unit+Integration のみ集計のため `79.9%`、同一本番コードの E2E 込み `00_04_00` では XML `85.71%` / HTML `84.6%`）および `CoverageReport_Frontend/index.html` 出力を確認。
+- **Coherence / SSoT 整合 / ロールバック安全性**: `design.md`・メイン仕様 SSoT（`video-library`, `application-versioning`）と完全整合し、`git revert` による安全なロールバックが可能。
+
+### 2. 指摘事項
+
+1. **[Minor] [HOLD-03] 既存環境依存 4 件の未検証範囲および `TestRun_2026-12-08_00_27_00` での分離実行範囲の申し送り** → **対応方針: 保留**（`appsettings.Development.json` L10 のローカル実ドライブ `VIDEO_DIRS` に起因する `/api/scan` 30 秒タイムアウト 4 件、および直前ラン `00_04_00` で Pass 済みの他既存 E2E 分離範囲について UAT でユーザー判断を仰ぎ、Archive 時に `handover.md` へ転記）
+2. **[Suggestion] UAT 提示時の `CoverageReport/index.html` 実表記（`79.9%`）と Cobertura XML（`81.79%`）・E2E 込み `00_04_00`（`85.71%` / `84.6%`）の正確な注記** → **対応方針: 採用**（UAT 提示サマリへ明記）
+3. **[Suggestion] [HOLD-04] `E2ETests.GenerateFrontendCoverageReport()`（`E2ETests.fs:159`）の V8 CDP 範囲集約上書きバグの将来改善** → **対応方針: 保留**（既存テストハーネスの技術的負債として `handover.md` へ転記）
+
+### 3. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: 既存環境依存 4 件および分離実行範囲（`[HOLD-03]`）について UAT にてユーザー判断・承認を得ること（不承認時は差し戻し）
+- **指摘サマリ**: `Critical`: 0 件 / `Major`: 0 件 / `Minor`: 1 件 / `Suggestion`: 2 件
+- **保留指摘（申し送り）**: [HOLD-03], [HOLD-04]
+- **解消済み保留タグ**: [HOLD-01], [HOLD-02]

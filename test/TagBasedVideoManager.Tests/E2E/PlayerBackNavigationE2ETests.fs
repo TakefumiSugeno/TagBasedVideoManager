@@ -1619,3 +1619,7 @@ type PlayerBackNavigationE2ETests (output: ITestOutputHelper) =
                 }
             )
         } :> Task
+
+    interface IDisposable with
+        member _.Dispose() =
+            E2ETests.GenerateFrontendCoverageReport()
