@@ -96,6 +96,22 @@ function videoManager() {
 
     playbackError: null, // 再生エラー情報 { isLongFilename: bool, message: string, filePath: string, bytes: number }
 
+    playbackSeq: 0,
+
+    activePlaybackId: null,
+
+    playerHistoryState: "idle", // "idle" | "open" | "closing_back"
+
+    playerTokenSeq: 0,
+
+    activePlayerToken: null,
+
+    reopenPendingAfterBack: false,
+
+    pendingBackTimerId: null,
+
+    staleBackCount: 0,
+
     viewMode: "grid", // 'grid' または 'list'
 
     mobileViewMode: "grid", // 'grid' または 'compact'
@@ -317,6 +333,14 @@ function videoManager() {
         this.isMobile = window.innerWidth < 768;
         window.addEventListener("resize", () => {
           this.isMobile = window.innerWidth < 768;
+        });
+
+        if (this.getSafeHistoryState().videoPlayerOpen === true) {
+          this.clearPlayerHistoryFlag();
+        }
+
+        window.addEventListener("popstate", (event) => {
+          this.handlePopState(event);
         });
       }
 
@@ -1102,43 +1126,263 @@ function videoManager() {
 
     // 動画プレイヤー操作
 
-    playVideo(video) {
-      if (video) {
-        this.playbackError = null;
+    /// window.history.state がプレーンオブジェクトの場合のみコピーして返す
+    getSafeHistoryState() {
+      if (typeof window === "undefined" || !window.history) return {};
+      try {
+        const state = window.history.state;
+        if (
+          state !== null &&
+          typeof state === "object" &&
+          !Array.isArray(state)
+        ) {
+          return { ...state };
+        }
+      } catch (error) {
+        this.handleHistoryApiError("state", error);
+      }
+      return {};
+    },
 
-        video.accessCount = (video.accessCount || 0) + 1;
+    /// 動画プレイヤー履歴の状態機械と待機タイマーを初期状態へリセットする
+    resetPlayerHistory() {
+      this.clearPendingBackTimer();
+      this.playerHistoryState = "idle";
+      this.activePlayerToken = null;
+      this.reopenPendingAfterBack = false;
+    },
 
-        video.lastAccessedAt = new Date().toISOString();
+    /// History API 呼び出し失敗時に診断ログを出力し、状態機械を安全状態へフォールバックする
+    handleHistoryApiError(action, error) {
+      let historyLength = null;
+      try {
+        if (typeof window !== "undefined" && window.history) {
+          historyLength = window.history.length;
+        }
+      } catch (_) {
+        historyLength = null;
+      }
 
-        // バックエンドの再生履歴記録APIをキック (シーク時の多重カウント防止)
+      console.warn("[playerHistory] History API failed", {
+        action,
+        state: this.playerHistoryState,
+        reopenPending: this.reopenPendingAfterBack,
+        videoId: this.selectedVideo ? this.selectedVideo.id : null,
+        historyLength,
+        error,
+      });
+      this.resetPlayerHistory();
+    },
 
-        fetch(`/api/videos/${video.id}/access`, { method: "POST" }).catch(
-          (err) => console.error("Failed to record access:", err),
-        );
+    /// History API メソッドの可用性確認と例外保護を共通実行する
+    runHistoryApi(action, fn) {
+      if (
+        typeof window === "undefined" ||
+        !window.history ||
+        typeof window.history[action] !== "function"
+      ) {
+        this.resetPlayerHistory();
+        return false;
+      }
+      try {
+        fn(window.history);
+        return true;
+      } catch (error) {
+        this.handleHistoryApiError(action, error);
+        return false;
+      }
+    },
 
-        this.selectedVideo = video;
+    /// 動画プレイヤー表示用の履歴エントリを 1 段追加する
+    pushPlayerHistoryState() {
+      const token = ++this.playerTokenSeq;
+      const nextState = {
+        ...this.getSafeHistoryState(),
+        videoPlayerOpen: true,
+        videoPlayerToken: token,
+      };
+      if (this.runHistoryApi("pushState", (h) => h.pushState(nextState, ""))) {
+        this.playerHistoryState = "open";
+        this.activePlayerToken = token;
+      }
+    },
 
-        this.$nextTick(() => {
-          lucide.createIcons();
+    /// 現在の履歴エントリから動画プレイヤー用フラグを除去する
+    clearPlayerHistoryFlag() {
+      const { videoPlayerOpen, videoPlayerToken, ...cleanedState } =
+        this.getSafeHistoryState();
+      this.runHistoryApi("replaceState", (h) =>
+        h.replaceState(cleanedState, ""),
+      );
+    },
+
+    /// イベントまたは現在履歴の state から videoPlayerOpen フラグの有無を安全に判定する
+    isVideoPlayerStateActive(event) {
+      if (event?.state?.videoPlayerOpen === true) return true;
+      return this.getSafeHistoryState().videoPlayerOpen === true;
+    },
+
+    /// closing_back 滞留防止用フォールバックタイマーを解除する
+    clearPendingBackTimer() {
+      if (this.pendingBackTimerId !== null) {
+        clearTimeout(this.pendingBackTimerId);
+        this.pendingBackTimerId = null;
+      }
+    },
+
+    /// closing_back 滞留防止用の 500ms フォールバックタイマーを開始する
+    startPendingBackTimer() {
+      this.clearPendingBackTimer();
+      this.pendingBackTimerId = setTimeout(() => {
+        this.pendingBackTimerId = null;
+        if (this.playerHistoryState !== "closing_back") return;
+
+        this.staleBackCount++;
+        console.warn("[playerHistory] Fallback timer fired before popstate", {
+          reopenPending: this.reopenPendingAfterBack,
+          staleBackCount: this.staleBackCount,
+          videoId: this.selectedVideo ? this.selectedVideo.id : null,
         });
+
+        if (this.reopenPendingAfterBack) {
+          this.reopenPendingAfterBack = false;
+          this.pushPlayerHistoryState();
+        } else {
+          this.playerHistoryState = "idle";
+          this.activePlayerToken = null;
+        }
+      }, 500);
+    },
+
+    playVideo(video) {
+      if (!video || typeof video !== "object" || !video.id) return;
+
+      this.playbackError = null;
+
+      video.accessCount = (video.accessCount || 0) + 1;
+
+      video.lastAccessedAt = new Date().toISOString();
+
+      // バックエンドの再生履歴記録APIをキック (シーク時の多重カウント防止)
+
+      fetch(`/api/videos/${video.id}/access`, { method: "POST" }).catch((err) =>
+        console.error("Failed to record access:", err),
+      );
+
+      this.selectedVideo = video;
+      this.activePlaybackId = ++this.playbackSeq;
+
+      if (this.playerHistoryState === "idle") {
+        this.pushPlayerHistoryState();
+      } else if (this.playerHistoryState === "closing_back") {
+        this.reopenPendingAfterBack = true;
+      }
+
+      this.$nextTick(() => {
+        this.refreshIcons();
+      });
+    },
+
+    /// 動画要素を安全に停止・解放しプレイヤー状態をリセットする
+    closeVideoInternal() {
+      try {
+        const player =
+          typeof document !== "undefined"
+            ? document.getElementById("mainPlayer")
+            : null;
+
+        if (player) {
+          player.pause();
+          player.removeAttribute("src");
+          player.load();
+        }
+      } catch (error) {
+        console.warn("[playerHistory] Failed to reset media element", error);
+      } finally {
+        this.selectedVideo = null;
+        this.playbackError = null;
+        this.activePlaybackId = null;
       }
     },
 
     closeVideo() {
-      let player = document.getElementById("mainPlayer");
+      if (!this.selectedVideo) return;
 
-      if (player) {
-        player.pause();
+      this.closeVideoInternal();
 
-        player.src = "";
+      if (this.playerHistoryState === "open") {
+        this.playerHistoryState = "closing_back";
+        this.activePlayerToken = null;
+        this.reopenPendingAfterBack = false;
+        this.startPendingBackTimer();
+        this.runHistoryApi("back", (h) => h.back());
+      } else if (this.playerHistoryState === "closing_back") {
+        this.reopenPendingAfterBack = false;
       }
-
-      this.selectedVideo = null;
-      this.playbackError = null;
     },
 
     closePlayer() {
       this.closeVideo();
+    },
+
+    /// ブラウザの popstate イベントを状態機械に従って処理する
+    handlePopState(event) {
+      if (this.playerHistoryState === "closing_back") {
+        this.clearPendingBackTimer();
+        if (this.reopenPendingAfterBack) {
+          this.reopenPendingAfterBack = false;
+          this.pushPlayerHistoryState();
+        } else {
+          this.playerHistoryState = "idle";
+          this.activePlayerToken = null;
+          if (this.isVideoPlayerStateActive(event)) {
+            this.clearPlayerHistoryFlag();
+          }
+        }
+        return;
+      }
+
+      if (this.staleBackCount > 0) {
+        this.staleBackCount--;
+        console.warn("[playerHistory] Ignored stale popstate", {
+          state: this.playerHistoryState,
+          activeToken: this.activePlayerToken,
+          eventToken: event?.state?.videoPlayerToken ?? null,
+        });
+
+        const currentState = this.getSafeHistoryState();
+        if (
+          this.playerHistoryState === "open" &&
+          currentState.videoPlayerToken !== this.activePlayerToken
+        ) {
+          this.pushPlayerHistoryState();
+        }
+        return;
+      }
+
+      if (this.playerHistoryState === "open") {
+        this.closeVideoInternal();
+        this.playerHistoryState = "idle";
+        this.activePlayerToken = null;
+        if (this.isVideoPlayerStateActive(event)) {
+          this.clearPlayerHistoryFlag();
+        }
+        return;
+      }
+
+      if (
+        this.playerHistoryState === "idle" &&
+        this.isVideoPlayerStateActive(event)
+      ) {
+        const eventToken =
+          event?.state?.videoPlayerToken ??
+          this.getSafeHistoryState().videoPlayerToken ??
+          null;
+        this.clearPlayerHistoryFlag();
+        console.debug("[playerHistory] Suppressed forward auto-replay", {
+          eventToken,
+        });
+      }
     },
 
     async handleVideoError(event) {
@@ -1146,33 +1390,43 @@ function videoManager() {
       if (this.playbackError) return; // 多重発火抑止ガード
       if (!event || !event.target || !event.target.src) return;
 
+      const targetVideoId = this.selectedVideo.id;
+      const targetPlaybackId = this.activePlaybackId;
+      const isStale = () =>
+        !this.selectedVideo ||
+        this.selectedVideo.id !== targetVideoId ||
+        this.activePlaybackId !== targetPlaybackId;
+
       try {
-        const streamUrl = `/api/videos/${this.selectedVideo.id}/stream`;
-        const res = await fetch(streamUrl, {
+        const streamUrl = `/api/videos/${targetVideoId}/stream`;
+        const res = await fetchWithTimeout(streamUrl, {
           headers: { Range: "bytes=0-0" },
+          timeout: 5000,
         });
+        if (isStale()) return;
 
-        if (!this.selectedVideo) return;
-
-        if (res.status === 404) {
+        if (res.status === 404 || res.status === 422) {
           const data = await res.json().catch(() => null);
-          this.playbackError = {
-            isNotFound: true,
-            message:
-              (data && (data.message || data.error)) ||
-              "動画ファイルが見つかりません。",
-            filePath: (data && data.filePath) || this.selectedVideo.filePath,
-          };
-          this.showToast(
-            "⚠️ 動画ファイルが見つかりません。ファイルが移動または削除された可能性があります。",
-            "error",
-            this.playbackError.filePath,
-          );
-          return;
-        }
+          if (isStale()) return;
 
-        if (res.status === 422) {
-          const data = await res.json().catch(() => null);
+          const filePath =
+            (data && data.filePath) || this.selectedVideo.filePath;
+          const serverMessage = data && (data.message || data.error);
+
+          if (res.status === 404) {
+            this.playbackError = {
+              isNotFound: true,
+              message: serverMessage || "動画ファイルが見つかりません。",
+              filePath,
+            };
+            this.showToast(
+              "⚠️ 動画ファイルが見つかりません。ファイルが移動または削除された可能性があります。",
+              "error",
+              filePath,
+            );
+            return;
+          }
+
           if (data && data.code === "FILE_NAME_TOO_LONG") {
             const calculatedBytes =
               data.bytes ||
@@ -1182,16 +1436,15 @@ function videoManager() {
             this.playbackError = {
               isLongFilename: true,
               message:
-                data.message ||
-                data.error ||
+                serverMessage ||
                 "ファイル名がLinuxの255バイト制限を超過しています。",
-              filePath: data.filePath || this.selectedVideo.filePath,
+              filePath,
               bytes: calculatedBytes,
             };
             this.showToast(
               "⚠️ Linux 255バイト制限超過のため再生できません。ファイル名を短縮してください。",
               "error",
-              this.playbackError.filePath,
+              filePath,
             );
             return;
           }
@@ -1201,6 +1454,7 @@ function videoManager() {
           this.showToast("⚠️ 動画の再生中にエラーが発生しました。", "error");
         }
       } catch (e) {
+        if (isStale()) return;
         console.error("Error checking video stream:", e);
         this.showToast("⚠️ 動画の再生中にエラーが発生しました。", "error");
       }

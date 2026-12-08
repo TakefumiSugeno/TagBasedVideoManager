@@ -91,10 +91,14 @@ type VersionE2ETests (output: ITestOutputHelper) =
                 do! badge.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
 
                 let! badgeText = badge.TextContentAsync()
-                badgeText.Trim() |> should equal "v0.3.0"
+                badgeText.Trim() |> should equal "v0.4.0"
 
                 let! title = page.TitleAsync()
-                title |> should equal "Tag-Based Video Manager (v0.3.0)"
+                title |> should equal "Tag-Based Video Manager (v0.4.0)"
+
+                // index.html のキャッシュバスター (/app.js?v=6) 配信確認
+                let! appJsV6Count = page.Locator("script[src='/app.js?v=6']").CountAsync()
+                appJsV6Count |> should equal 1
 
                 // 画面キャプチャ保存
                 let resultsDir = ensureResultsDir ()
@@ -131,7 +135,7 @@ type VersionE2ETests (output: ITestOutputHelper) =
                 do! badge.WaitForAsync(LocatorWaitForOptions(State = WaitForSelectorState.Visible, Timeout = Nullable 10000.0f))
 
                 let! badgeText = badge.TextContentAsync()
-                badgeText.Trim() |> should equal "v0.3.0"
+                badgeText.Trim() |> should equal "v0.4.0"
 
                 let resultsDir = ensureResultsDir ()
                 let shotPath = Path.Combine(resultsDir, "E2E-02_Mobile_Version.png")
