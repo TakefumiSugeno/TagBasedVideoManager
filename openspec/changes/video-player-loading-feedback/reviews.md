@@ -432,3 +432,446 @@
 - **保留指摘（申し送り）**: [HOLD-01]
 - **解消済み保留タグ**: なし
 - **次のアクション**: Gate 1 検証・Propose 合意へ進行可能
+
+---
+
+# Cycle 1 (Group 1): PG Reviewer（apply / タスク 1.2）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 1 (タスク 1.2 実装レビュー)
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2. 暗黙の仮定・手抜き実装の告発、§3. 30%コード削減・過剰抽象化の告発）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の告発
+
+- **確認内容・回答**:
+  `mountPlayerAndStart()` での旧動画リセット前のリスナー登録、`tryRestorePlaybackPosition()` でのシーク成功前の消費と非有限 `duration` 残留、`player.play()` 同期例外未保護、`onCanPlay()` での `hasStartedPlayback` 先行確定、`closeVideoInternal()` での `null` クリア後ログ出力、および背景 `<img>` `@error` の非世代ガードを特定した。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（1478〜1885行目付近）、`src/TagBasedVideoManager/wwwroot/index.html`（2765〜2775行目付近）
+
+### 設問2（§2-2）: 例外の握りつぶし・根拠のないフォールバック
+
+- **確認内容・回答**:
+  `handleVideoError()` での `res.json().catch(() => null)`、`logPlayerLoad()` での `buffered.end()` 空 `catch`、`tryRestorePlaybackPosition()`/`cleanupVideoElementListeners()` の失敗詳細欠落を確認（既存 `POST /access` の `res.ok` 未チェックは `[HOLD-04]` 保留）。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（1300〜2036行目付近）
+
+### 設問3（§3-1）: 30%コード削減・過剰抽象化の告発（YAGNI検証）
+
+- **確認内容・回答**:
+  `getMainPlayer()`、`transitionPlayerState()`、`guard()` 集約により約 210 行 → 約 140 行（約 33% 削減）へ簡素化可能、および `isRetryingPlayback` 死に状態整理を提案。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（1294〜1885行目付近）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `mountPlayerAndStart()` の旧動画リセットと新世代リスナー装着の順序逆転
+
+- **内容**: `pause(); removeAttribute("src"); load();` の完了前に `attachVideoElementListeners` を呼んでおり、リセット由来イベントが新世代に誤爆する。リセット後にリスナー装着・新 `src` 設定の順へ修正すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 連続視聴切替時の世代混線リスクを構造的に排除するため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘2: `tryRestorePlaybackPosition()` の早期消費・残留バグおよび `closeVideoInternal()` 閉鎖ログの識別子欠落
+
+- **内容**: `currentTime` 代入成功時／範囲外確定時に消費し失敗詳細をログ出力すること。また `closeVideoInternal()` では `selectedVideo`/`activePlaybackId` クリア前に退避した識別子を閉鎖ログへ渡すこと。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 再生位置復元の確実性と閉鎖ログの可観測性を確保するため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘3: `handleVideoError()` の JSON パース失敗握りつぶし・`player.play()` 同期例外未保護・`buffered.end()` 空 `catch`
+
+- **内容**: `res.json()` パース失敗の明示 `try/catch` + ログ、`player.play()` の同期 `try/catch`、`buffered.end()` `catch` への理由コメント追記を実施すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 例外握りつぶしと同期例外クラッシュを防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘4: `onCanPlay()` での `hasStartedPlayback` 先行確定とサムネイル背景 `@error` の非世代ガード
+
+- **内容**: `hasStartedPlayback = true` は `playing` 到達時のみとし、背景 `<img>` `@error` には対象動画 ID 照合ガードを入れること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 自動再生ブロック競合や高速切替時の誤退避を防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘5: `isRetryingPlayback` 形骸化と状態遷移・ガード節・DOM 取得の重複（約 33% 削減提案）
+
+- **内容**: `getMainPlayer()`、`transitionPlayerState()`、`guard()` 集約および `isRetryingPlayback` 死に状態削除を実施すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 冗長性とバグ温床（タイマー解除漏れ等）を削減するため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘6: [HOLD-04] 既存 `playVideo()` での `POST /api/videos/{id}/access` の HTTP 4xx/5xx 応答未検知
+
+- **内容**: 既存 `playVideo()` 内の `fetch(/api/videos/${video.id}/access)` が `res.ok` を検証していない問題。
+- **重要度**: Suggestion
+- **対応方針**: 保留
+- **理由**: Group 1 変更スコープ外（既存アクセス API 呼び出し）のため `[HOLD-04]` として申し送り記録する。
+- **対応コミット**: 保留（Archive 時に `handover.md` へ転記）
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-04]
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 2 対応後再レビュー
+
+---
+
+# Cycle 1 (Group 1): QA Reviewer（apply / タスク 1.1〜1.2）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 1 (タスク 1.1〜1.2 レビュー)
+- **レビュアー**: qa
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md` (§1 Adversarial QA), `openspec/templates/checklist_apply_test.md` (§1〜§4)
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`, `test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1: Adversarial QA（破壊テストの作成と実行）— `checklist_apply_impl.md` §1
+
+- **確認内容・回答**: Node.js `vm` ハーネスによる破壊テスト 13 ケースを作成・実行し、9 件 RED（実質バグ 7 系統）・4 件 GREEN を確認（実行後スクラッチファイル削除・`git status` 無汚染確認済み）。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`、`src/TagBasedVideoManager/wwwroot/index.html`、下記 §2 実行ログ。
+
+### 設問2〜5: `checklist_apply_test.md`（トートロジー・甘いアサーション・ミューテーション・フレーキー）
+
+- **確認内容・回答**: `DT-25`/`DT-26`・`DT-01`（`loading` 中 `waiting`/`seeking`/`stalled` 抑止）・統計モーダルおすすめ行・遅延 `canplay`/`playing` 検証の欠落、`E2E-02` の `innerHTML` 文字列判定、`E2E-01 (Mobile)` の `naturalWidth` 欠落、重複リクエスト・2回目再読み込み・`currentTime` 上限・`E2E-05` のミューテーションすり抜け、および固定 `Task.Delay` / 4秒動画末尾到達リスクを特定した。
+- **確認根拠**: `test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+- **対象関数/モジュール**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+- **破壊テストコード名**: `adversarial_qa_group1.mjs`（スクラッチ領域で実行後削除済み）
+- **実行コマンド**: `node "C:\Users\spjao\.gemini\antigravity-cli\brain\f28f0865-6014-4370-97af-7f218cba5b84\scratch\adversarial_qa_group1.mjs"`
+- **実行判定**: バグ検出（Red / 落とせた）— 13 件中 9 件 RED, 4 件 GREEN
+- **実行ログ要約**:
+
+```text
+[RED] ATK-01 / ATK-01b / ATK-12: checking_error 中に play() reject や playing/waiting 等で状態が不正上書き・errorCheckAbortController 非キャンセル
+[RED] ATK-02: duration が NaN / <= resumeTimeSeconds のまま残留し後の canplay で再生位置が強制巻き戻し
+[RED] ATK-03: removeAttribute('src'); load() 前に新世代リスナー登録のためリセット時イベント誤爆リスク
+[RED] ATK-04: index.html 背景サムネ @error に世代/動画IDガードがなく動画Bサムネを破壊
+[RED] ATK-05: logPlayerLoad の console[level] 切り離し呼び出しで TypeError: Illegal invocation
+[RED] ATK-06: slowLoadThresholdMs = Infinity / NaN のフォールバック漏れ
+[RED] ATK-07: streamUrl 組み立てで video.id が encodeURIComponent されていない
+[GREEN] ATK-08 / ATK-09 / ATK-10 / ATK-11: 連打抑止・loading中buffering抑止・visibilitychange解放を確認
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `onPlaying` および `playPromise.catch` に `DT-03` 状態ガードがなく `checking_error` 等を不正上書きする（ATK-01 / ATK-01b / ATK-12）
+
+- **内容**: `onPlaying` は `"loading" | "buffering" | "autoplay_blocked"` 以外を遮断し、`playPromise.catch` も `playerLoadState !== "loading"`（特に `"checking_error" | "error" | "idle"`）なら早期 return すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: `DT-03` 仕様違反を解消するため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘2: `index.html` 背景サムネイル `<img>` の `@error` に世代ガードがなく高速切替時に新動画サムネイルを破壊する（ATK-04）
+
+- **内容**: `@error` 呼び出しに動画 ID 照合（および `:key="selectedVideo.id"`）を入れて旧動画遅延エラーを遮断すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 高速切替時の表示破壊を防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘3: `tryRestorePlaybackPosition` で `duration` 非有限時等に `resumeTimeSeconds` が未消費残留し視聴中に巻き戻る（ATK-02）
+
+- **内容**: 有限 `duration` かつ範囲外時は即 `0` に消費し、`onPlaying` 到達時にも未消費 `resumeTimeSeconds` を破棄すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 視聴位置の予期せぬ巻き戻りを防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘4: `mountPlayerAndStart` が `<video>` リセットの前に新世代リスナーを登録している（ATK-03）
+
+- **内容**: `cleanupVideoElementListeners()` → `pause()` → `removeAttribute("src")` → `load()` の後に `attachVideoElementListeners(player, playbackId)` → `setAttribute("src", ...)` → `load()` の順へ修正すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 世代境界を構造的に保護するため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘5: `VideoPlayerLoadingFeedbackE2ETests.fs`（Group 1）に甘いアサーション・ミューテーションすり抜け・未網羅 DT・フレーキー要因がある
+
+- **内容**: 統計モーダルおすすめ行・`DT-01`（`loading` 中抑止）・`DT-25`/`DT-26` 追加、重複リクエストおよび 2 回目再読み込み検証のミューテーション耐性強化、`E2E-02` 実背景/404復帰検証、`E2E-01 (Mobile)` `naturalWidth` 検証、`E2E-03` 遮蔽検証、固定 `Task.Delay` 削減、テスト動画長延長（4s→8s）、全件 `pageerror` 0 件検証を実施すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: テストの信頼性と `test_plan.md` トレーサビリティを担保するため。
+- **対応コミット**: Group 1 Cycle 2 テスト修正
+
+### 指摘6: `logPlayerLoad` の `console[level]` 切り離し呼び出しと `slowLoadThresholdMs = Infinity` 未ガード（ATK-05 / ATK-06）
+
+- **内容**: `console[level].call(console, ...)`（`console` 存在ガード付き）および `Number.isFinite(this.slowLoadThresholdMs)` チェックへ修正すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 厳格環境での `Illegal invocation` とタイマー異常を防ぐため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+### 指摘7: `streamUrl` 組み立てで `video.id` が `encodeURIComponent` されていない（ATK-07）
+
+- **内容**: `/api/videos/${encodeURIComponent(videoId)}/stream` のように URL エンコードを適用する。
+- **重要度**: Suggestion
+- **対応方針**: 採用
+- **理由**: 1 行の安全改善で後方互換を維持しつつ特殊文字 ID 破損を防げるため。
+- **対応コミット**: Group 1 Cycle 2 修正
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 2 対応後再レビュー
+
+---
+
+# Cycle 2 (Group 1): PG Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 1 (Cycle 2 再レビュー)
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2〜§3）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜4（§2〜§3）: Cycle 1 指摘の解消確認と残存課題
+
+- **確認内容・回答**:
+  Cycle 1 指摘1, 2, 3, 4(2), 5 の解消を確認した。一方、指摘4(1)（`canplay_loading_resolved` が `hasStartedPlayback = true` を先行設定する問題）が未解消であり、Cycle 2 で追加された `handlePlayRejection()` の `this.playerLoadState !== "loading"` 早期リターンとの組み合わせで、`canplay` 先行後の `NotAllowedError` / `NotSupportedError` が握りつぶされる競合を検出した。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（`attachVideoElementListeners` 内 `playing`/`canplay`、`mountPlayerAndStart` 内 `handlePlayRejection`）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `canplay_loading_resolved` 先行時に `handlePlayRejection()` が `NotAllowedError` / `NotSupportedError` を握りつぶし、`onPlaying()` ガードとも不整合になる
+
+- **内容**: `canplay` の `loading` 分岐から `hasStartedPlayback = true` を削除し、`playing` および `handlePlayRejection()` の双方で `this.playerLoadState === "playing" && !this.hasStartedPlayback` を許可条件に含める 3 点セット修正を行うこと。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: `canplay` 先行発火時の自動再生ブロック回復導線喪失を防ぐため。
+- **対応コミット**: Group 1 Cycle 3 修正
+
+### 指摘2: `transitionPlayerState()` への `clearSlowLoadTimer()` / `isSlowLoading = false` 集約（任意リファクタ）
+
+- **内容**: `nextState` が `"loading"` / `"buffering"` 以外のとき `transitionPlayerState()` 内で `clearSlowLoadTimer()` と `isSlowLoading = false` を一括実行し、重複 8 箇所を削減する。
+- **重要度**: Suggestion
+- **対応方針**: 採用
+- **理由**: 今回の 3 点修正とあわせて簡潔に整理でき、タイマー解除漏れも防げるため。
+- **対応コミット**: Group 1 Cycle 3 修正
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-04]
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 3 差分再レビュー
+
+---
+
+# Cycle 2 (Group 1): QA Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 1 (Cycle 2 再レビュー)
+- **レビュアー**: qa
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md` (§1 Adversarial QA), `openspec/templates/checklist_apply_test.md` (§1〜§4)
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`, `test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜5: Cycle 1 解消確認・新規 Adversarial QA・テスト再検証
+
+- **確認内容・回答**:
+  Cycle 1 実装指摘（`ATK-01`〜`ATK-12`, `ATK-15`）およびテストコード指摘 5 の主要項目（`E2E-01`〜`E2E-05` ミューテーション耐性・非フレーキー・網羅性・`pageerror === 0`）の解消を確認した。新規攻撃 `ATK-13`（`checking_error` 中の多重 `error`）および `ATK-14`（`SelfRecoveredToPlaying` での `resumeTimeSeconds` 残留）で 2 件の最小修正事項を検出した（実行後スクラッチファイル削除・`git status` 無汚染確認済み）。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js` (L1435, L1954-1956)、`test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+- **対象関数/モジュール**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+- **破壊テストコード名**: `adversarial_qa_group1_c2.mjs`（スクラッチ領域で実行後削除済み）
+- **実行コマンド**: `node "C:\Users\spjao\.gemini\antigravity-cli\brain\f28f0865-6014-4370-97af-7f218cba5b84\scratch\adversarial_qa_group1_c2.mjs"`
+- **実行判定**: バグ検出（Red / 落とせた）— 15 件中 13 件 GREEN, 新規 2 件 RED（`ATK-13`, `ATK-14`）
+- **実行ログ要約**:
+
+```text
+[GREEN] ATK-01〜ATK-12, ATK-15 (Cycle 1 指摘項目すべて堅牢性確認)
+[RED] ATK-13: checking_error 中の多重 error イベントで stream 調査 fetch が重複発行された (2 !== 1)
+[RED] ATK-14: SelfRecoveredToPlaying 後の canplay で残留 resumeTimeSeconds により 6.5s -> 2s に巻き戻された
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `evaluateSlowLoad` の `SelfRecoveredToPlaying` 分岐で `this.resumeTimeSeconds = 0` が漏れている（ATK-14）
+
+- **内容**: `transitionPlayerState("playing", "SelfRecoveredToPlaying", "info")` の直前に `this.resumeTimeSeconds = 0;` を追加すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 破壊テスト `ATK-14` で巻き戻りバグを検出済みかつ 1 行で解消可能なため。
+- **対応コミット**: Group 1 Cycle 3 修正
+
+### 指摘2: `handleVideoError` で `checking_error` 中の多重 `error` イベントを抑止していない（ATK-13）
+
+- **内容**: `handleVideoError` 先頭ガードを `if (this.playbackError || this.playerLoadState === "checking_error") return;` へ変更すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 破壊テスト `ATK-13` で重複発行を検出済みかつ 1 行で解消可能なため。
+- **対応コミット**: Group 1 Cycle 3 修正
+
+### 指摘3: テストコード／テンプレートの軽微メモ（差し戻し対象外）
+
+- **内容**: `E2E-04` の `DT-26 (idle)` が実質 `DT-27` 経由となる点および `index.html` の `<img :key="thumbVideo.id">` 余剰属性（いずれも実害なし）。
+- **重要度**: Suggestion
+- **対応方針**: 却下
+- **理由**: 機能・安全性への実害がなく、`x-for` 側の `:key` で十分担保されているため。
+- **対応コミット**: なし
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 3 差分再レビュー
+
+---
+
+# Cycle 3 (Group 1): PG Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 1 (Cycle 3 再レビュー)
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2〜§3）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜4（§2〜§3）: Cycle 2 指摘の解消確認
+
+- **確認内容・回答**:
+  Cycle 2 指摘1（`canplay` / `playing` / `handlePlayRejection()` 3点整合）および指摘2（`transitionPlayerState()` タイマー解除集約）の解消を確認した。`SelfRecoveredToPlaying` での `resumeTimeSeconds = 0` および `handleVideoError()` 先頭の `|| this.playerLoadState === "checking_error"` ガードも確認済み。新たな暗黙の仮定・例外握りつぶし・アンチパターンは残存しない。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 1〜2 の採用指摘がすべて解消され、状態競合や例外握りつぶしがないことを確認済み。`[HOLD-04]` のみ継続保留。）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-04]
+- **解消済み保留タグ**: なし
+- **次のアクション**: 次グループ（Group 2）へ
+
+---
+
+# Cycle 3 (Group 1): QA Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 1 (Cycle 3 再レビュー)
+- **レビュアー**: qa
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md` (§1 Adversarial QA)
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`, `test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1: Adversarial QA（Cycle 2 指摘解消および Cycle 3 追加整合修正の破壊テスト再実行）
+
+- **確認内容・回答**: Cycle 2 指摘（`ATK-13`, `ATK-14`）、回帰ケース（`ATK-01`〜`ATK-12`, `ATK-15`）、および 3 点整合・`transitionPlayerState` 集約（`ATK-16a`〜`ATK-16c`, `ATK-17`）の全 19 ケースを実行し、全件 GREEN を確認した（実行後スクラッチファイル削除・`git status` 無汚染確認済み）。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js` (L1353-1365, L1436-1438, L1560-1595, L1649-1665, L1947-1948)
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+- **対象関数/モジュール**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+- **破壊テストコード名**: `adversarial_qa_group1_c3.mjs`（スクラッチ領域で実行後削除済み）
+- **実行コマンド**: `node "C:\Users\spjao\.gemini\antigravity-cli\brain\f28f0865-6014-4370-97af-7f218cba5b84\scratch\adversarial_qa_group1_c3.mjs"`
+- **実行判定**: 堅牢性確認（Green / 落とせず）— 19 件中 19 件 GREEN、0 件 RED
+- **実行ログ要約**:
+
+```text
+Command exited with code 0.
+ATK-01〜ATK-17: 19 attacks executed, 0 bugs detected (RED), 19 passed (GREEN).
+```
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 1〜2 の全指摘解消と全 19 件の破壊テスト堅牢性を確認済み）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 次グループへ（Group 2 着手可）
