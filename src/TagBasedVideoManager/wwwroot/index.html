@@ -2749,7 +2749,7 @@
               id="mainPlayer"
               controls
               playsinline
-              class="w-full h-full object-contain max-h-[75vh]"
+              class="relative z-0 w-full h-full object-contain max-h-[75vh]"
             ></video>
           </template>
 
@@ -2757,7 +2757,7 @@
           <div
             data-testid="player-loading-overlay"
             x-show="selectedVideo && !playbackError && (playerLoadState === 'loading' || playerLoadState === 'checking_error')"
-            class="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center overflow-hidden"
+            class="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center overflow-hidden"
             style="display: none"
           >
             <template
@@ -2766,7 +2766,6 @@
             >
               <div class="absolute inset-0">
                 <img
-                  :key="thumbVideo.id"
                   :src="`/thumbnails/${thumbVideo.id}.jpg`"
                   @error="handleThumbnailError(thumbVideo.id)"
                   alt=""
@@ -2785,7 +2784,7 @@
 
             <div
               class="relative z-10 flex flex-col items-center space-y-3.5 max-w-sm"
-              :class="isSlowLoading ? 'pb-12' : ''"
+              :class="isSlowLoading ? 'pb-16' : ''"
             >
               <div
                 class="w-12 h-12 rounded-full bg-slate-900/90 border border-indigo-500/40 flex items-center justify-center shadow-lg shadow-indigo-500/20"
@@ -2829,7 +2828,7 @@
           <div
             data-testid="player-buffering-indicator"
             x-show="selectedVideo && !playbackError && playerLoadState === 'buffering'"
-            class="absolute inset-0 z-10 flex flex-col items-center justify-center pb-16 pointer-events-none p-4"
+            class="absolute inset-0 z-20 flex flex-col items-center justify-center pb-16 pointer-events-none p-4"
             style="display: none"
           >
             <div
@@ -2862,9 +2861,9 @@
             </div>
           </div>
 
-          <!-- 遅延時共通手動再読み込みボタン (loading / buffering 共通で DOM 上に 1 つのみ配置) -->
+          <!-- 遅延時共通手動再読み込みボタン (loading / buffering 共通で DOM 上に 1 つのみ配置・下部コントロール非遮断) -->
           <div
-            class="absolute inset-x-0 bottom-14 sm:bottom-20 z-20 flex justify-center pointer-events-none"
+            class="absolute inset-x-0 top-1/2 translate-y-6 sm:translate-y-10 z-20 flex justify-center pointer-events-none"
           >
             <button
               data-testid="player-slow-reload-btn"
@@ -2878,10 +2877,60 @@
             </button>
           </div>
 
+          <!-- 自動再生ブロック回復オーバーレイ (サムネイル背景 + 単一再生ボタン) -->
+          <div
+            data-testid="player-autoplay-overlay"
+            x-show="selectedVideo && !playbackError && playerLoadState === 'autoplay_blocked'"
+            class="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center overflow-hidden"
+            style="display: none"
+          >
+            <template
+              x-for="thumbVideo in (selectedVideo?.thumbnailPath && !thumbnailLoadFailed ? [selectedVideo] : [])"
+              :key="thumbVideo.id"
+            >
+              <div class="absolute inset-0">
+                <img
+                  :key="thumbVideo.id"
+                  :src="`/thumbnails/${thumbVideo.id}.jpg`"
+                  @error="handleThumbnailError(thumbVideo.id)"
+                  alt=""
+                  class="w-full h-full object-cover scale-105 blur-md opacity-45"
+                />
+                <div class="absolute inset-0 bg-slate-950/75"></div>
+              </div>
+            </template>
+            <template
+              x-if="!selectedVideo?.thumbnailPath || thumbnailLoadFailed"
+            >
+              <div
+                class="absolute inset-0 bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950/50"
+              ></div>
+            </template>
+
+            <div class="relative z-10 space-y-3 max-w-sm">
+              <button
+                data-testid="player-autoplay-btn"
+                @click="resumeAutoplayBlocked()"
+                aria-label="動画を再生する"
+                class="mx-auto px-6 py-4 rounded-2xl bg-indigo-600/95 hover:bg-indigo-500 text-white shadow-2xl shadow-indigo-500/40 flex flex-col items-center justify-center space-y-2 transition-transform hover:scale-105 active:scale-95"
+              >
+                <span
+                  class="w-12 h-12 rounded-full bg-white/15 flex items-center justify-center"
+                >
+                  <i data-lucide="play" class="w-6 h-6 fill-current ml-0.5"></i>
+                </span>
+                <span class="text-sm font-bold">再生する</span>
+              </button>
+              <p class="text-xs text-slate-300">
+                自動再生が制限されているため待機しています。タップして再生してください。
+              </p>
+            </div>
+          </div>
+
           <!-- Linux 255バイト制限超過 再生エラーオーバーレイ (mockup.html 準拠) -->
           <template x-if="playbackError && playbackError.isLongFilename">
             <div
-              class="absolute inset-0 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-20"
+              class="absolute inset-0 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30 overflow-y-auto"
             >
               <div
                 class="bg-slate-900 border border-red-500/80 rounded-2xl p-6 max-w-lg shadow-2xl space-y-4"
@@ -2955,7 +3004,7 @@
           <!-- 物理ファイル不在 (HTTP 404 FILE_NOT_FOUND) エラー表示 -->
           <template x-if="playbackError && playbackError.isNotFound">
             <div
-              class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-20"
+              class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30 overflow-y-auto"
             >
               <div
                 class="bg-slate-900 border border-red-500/80 rounded-2xl p-6 max-w-lg shadow-2xl space-y-4"
@@ -3010,6 +3059,54 @@
                   >
                     <span>🔄</span>
                     <span>今すぐスキャン同期を実行</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 一般再生エラーオーバーレイ (初心者向け平易表現 + 診断コード) -->
+          <template x-if="playbackError && playbackError.isGenericError">
+            <div
+              data-testid="player-generic-error-overlay"
+              class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-30 overflow-y-auto"
+            >
+              <div
+                class="bg-slate-900 border border-red-500/70 rounded-2xl p-5 max-w-md shadow-2xl space-y-3.5"
+              >
+                <div
+                  class="w-11 h-11 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-lg"
+                >
+                  ⚠️
+                </div>
+                <div class="space-y-1">
+                  <h3 class="text-base font-bold text-white">
+                    動画を再生できませんでした
+                  </h3>
+                  <p
+                    class="text-xs text-red-200 leading-relaxed"
+                    x-text="playbackError?.message"
+                  ></p>
+                </div>
+                <div
+                  data-testid="player-error-diagnostic"
+                  class="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-[11px] font-mono text-slate-400 break-all"
+                  x-text="playbackError?.diagnosticCode"
+                ></div>
+                <div class="pt-1 flex justify-center space-x-3">
+                  <button
+                    @click="closePlayer()"
+                    class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-xs border border-slate-700"
+                  >
+                    プレイヤーを閉じる
+                  </button>
+                  <button
+                    data-testid="player-error-reload-btn"
+                    @click="retryPlayback()"
+                    class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow flex items-center space-x-1.5"
+                  >
+                    <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i>
+                    <span>再読み込み</span>
                   </button>
                 </div>
               </div>
@@ -4377,7 +4474,7 @@
       x-transition:leave="transition ease-in duration-200"
       x-transition:leave-start="opacity-100"
       x-transition:leave-end="opacity-0"
-      class="fixed top-5 right-5 z-50 max-w-md w-full bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex items-start space-x-3"
+      class="fixed top-4 left-4 right-4 sm:left-auto sm:top-5 sm:right-5 z-[60] sm:max-w-md sm:w-full bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex items-start space-x-3"
       style="display: none"
     >
       <div

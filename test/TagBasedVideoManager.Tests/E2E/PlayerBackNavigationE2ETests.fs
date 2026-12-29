@@ -2,6 +2,7 @@ namespace TagBasedVideoManager.Tests
 
 open System
 open System.Collections.Generic
+open System.Diagnostics
 open System.IO
 open System.Text.Json
 open System.Threading.Tasks
@@ -58,6 +59,28 @@ type PlayerBackNavigationE2ETests (output: ITestOutputHelper) =
                 .Build()
         host, url
 
+    static let cachedValidMp4Bytes =
+        lazy
+            let tempMp4 = Path.Combine(Path.GetTempPath(), $"pbn_master_{Guid.NewGuid():N}.mp4")
+            try
+                let args = $"-y -f lavfi -i testsrc=duration=2:size=64x64:rate=10 -c:v libvpx-vp9 -pix_fmt yuv420p -movflags +faststart \"{tempMp4}\""
+                let startInfo = ProcessStartInfo("ffmpeg", args)
+                startInfo.RedirectStandardOutput <- true
+                startInfo.RedirectStandardError <- true
+                startInfo.UseShellExecute <- false
+                startInfo.CreateNoWindow <- true
+                use proc = Process.Start(startInfo)
+                if isNull proc then failwith "Failed to start ffmpeg process."
+                let stderr = proc.StandardError.ReadToEnd()
+                let stdout = proc.StandardOutput.ReadToEnd()
+                proc.WaitForExit()
+                if proc.ExitCode <> 0 then
+                    failwith $"ffmpeg exited with code {proc.ExitCode}. args={args}\nstdout={stdout}\nstderr={stderr}"
+                File.ReadAllBytes(tempMp4)
+            finally
+                if File.Exists(tempMp4) then
+                    try File.Delete(tempMp4) with _ -> ()
+
     let seedVideos (dbPath: string) (includeMissingVideo: bool) =
         use conn = TagBasedVideoManager.Infrastructure.Db.getConnection dbPath
         let _ = TagBasedVideoManager.Infrastructure.DbInit.initializeDatabase conn |> ignore
@@ -66,9 +89,10 @@ type PlayerBackNavigationE2ETests (output: ITestOutputHelper) =
         let f1 = Path.Combine(contentRoot, $"pbn_dummy_1_{Guid.NewGuid():N}.mp4")
         let f2 = Path.Combine(contentRoot, $"pbn_dummy_2_{Guid.NewGuid():N}.mp4")
         let f3 = Path.Combine(contentRoot, $"pbn_dummy_3_{Guid.NewGuid():N}.mp4")
-        File.WriteAllBytes(f1, [| 0uy; 0uy; 0uy; 0uy |])
-        File.WriteAllBytes(f2, [| 0uy; 0uy; 0uy; 0uy |])
-        File.WriteAllBytes(f3, [| 0uy; 0uy; 0uy; 0uy |])
+        let validMp4 = cachedValidMp4Bytes.Value
+        File.WriteAllBytes(f1, validMp4)
+        File.WriteAllBytes(f2, validMp4)
+        File.WriteAllBytes(f3, validMp4)
 
         let baseTime = DateTime.UtcNow
         let v1 = {

@@ -875,3 +875,364 @@ ATK-01〜ATK-17: 19 attacks executed, 0 bugs detected (RED), 19 passed (GREEN).
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: なし
 - **次のアクション**: 次グループへ（Group 2 着手可）
+
+---
+
+# Cycle 1 (Group 2): PG Reviewer（apply / タスク 2.2）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 2 (タスク 2.2 実装レビュー)
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2〜§3）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`, `src/TagBasedVideoManager/TagBasedVideoManager.fsproj`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜4（§2〜§3）: 暗黙の仮定・例外処理・コード重複の検証
+
+- **確認内容・回答**:
+  `TagBasedVideoManager.fsproj`（`0.5.0`）、`index.html` トースト配置、および `handleVideoError()` 単一 5 秒タイムアウト基盤の実装を確認した一方、以下の暗黙の仮定・誤診断・重複を検出した：
+  1. `resumeAutoplayBlocked()` に `playerLoadState === "autoplay_blocked"` ガードがなく、`player.error !== null` 時に `load()` せず `invokePlayWithHandling()` を呼ぶため `handlePlayRejection()` で拒否が黙殺され `loading` 固着する。
+  2. `handleVideoError()` で `mediaCode === 0` / `1` まで `MEDIA_ERR_SRC_NOT_SUPPORTED`（`isUnrecoverableMedia: true`）と誤診断する。
+  3. `res.ok === true` で `res.body?.cancel?.()` 未呼出による HTTP 200 全量ストリーム残留リスク、および `handleVideoError()` と `fetchWithTimeout()` のタイムアウト処理二重実装。
+  4. `player-generic-error-overlay` 等の小画面横向き用 `overflow-y-auto` 未設定。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（`fetchWithTimeout`, `invokePlayWithHandling`, `resumeAutoplayBlocked`, `handleVideoError`）、`src/TagBasedVideoManager/wwwroot/index.html`（2763〜2905, 4472〜4480行目付近）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `resumeAutoplayBlocked()` の状態ガード欠落および `player.error` 残留時の reject 握りつぶし固着
+
+- **内容**: 先頭へ `if (!this.selectedVideo || this.playerLoadState !== "autoplay_blocked") return;` を追加し、`!player.getAttribute("src") || player.error` の場合は `mountPlayerAndStart()` 経由でリセット・再読み込みしてから再生すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: スピナー固着バグを防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘2: `handleVideoError()` の `mediaCode` 分類における `0` / `1` の誤診断（`MEDIA_ERR_SRC_NOT_SUPPORTED` 断定）
+
+- **内容**: `3`→`MEDIA_ERR_DECODE`（不可逆）、`4`→`MEDIA_ERR_SRC_NOT_SUPPORTED`（不可逆）、`2`→`MEDIA_ERR_NETWORK`、`1`→`MEDIA_ERR_ABORTED`、その他→`MEDIA_ERR_UNKNOWN`（回復可能系案内）へ正確に分類すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 誤った破損案内と診断コード表示を防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘3: `handleVideoError()` の HTTP 200 全量ストリーム未キャンセルおよび未使用 `bodyText` 読み込み
+
+- **内容**: `res.ok === true` 時に `res.body?.cancel?.()` を実行すること。5xx ボディ途中ハング時のタイムアウト検知要件（`E2E-13`）と両立させるため、`!res.ok` でボディ読み取りを行う設計意図をコメント明記すること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: リソースリーク防止と仕様意図の明確化のため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘4: `fetchWithTimeout()` 二重実装の統合およびセッション初期化共通化
+
+- **内容**: `handleVideoError()` 内のタイムアウト処理を `fetchWithTimeout()`（`readBody` オプション等）へ統合し、`resumeAutoplayBlocked()` / `retryPlayback()` の初期化手順も共通化すること（なお `index.html` の `player-loading-overlay` と `player-autoplay-overlay` 内 `<img>` は E2E テストのロケータ契約 `overlay.Locator("img")` 維持のため配下に保持し、冗長 `:key` のみ整理する）。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 二重管理解消と既存テストロケータ契約維持を両立するため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘5: `player-generic-error-overlay` の小画面横向き対策（`overflow-y-auto`）
+
+- **内容**: 一般エラーおよび 404/422 オーバーレイへ `overflow-y-auto` を追加すること。
+- **重要度**: Suggestion
+- **対応方針**: 採用
+- **理由**: 低高さビューポートでのボタン切れ防止のため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-04]
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 2 対応後再レビュー
+
+---
+
+# Cycle 1 (Group 2): QA Reviewer（apply / タスク 2.1〜2.2）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 2 (タスク 2.1〜2.2 レビュー)
+- **レビュアー**: qa
+- **使用プロトコル**: `openspec/templates/checklist_apply_impl.md` (§1 Adversarial QA), `openspec/templates/checklist_apply_test.md` (§1〜§4)
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`, `src/TagBasedVideoManager/TagBasedVideoManager.fsproj`, `test/TagBasedVideoManager.Tests/E2E/{VideoPlayerLoadingFeedbackE2ETests.fs,PlayerBackNavigationE2ETests.fs,VersionE2ETests.fs}`, `test/TagBasedVideoManager.Tests/Integration/VersionApiTests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜5: Group 2 Adversarial QA およびテストコードレビュー
+
+- **確認内容・回答**:
+  破壊テスト 14 ケースを作成・実行し、8 件 GREEN・6 件 RED（うち実質指摘 5 件、設計トレードオフ 1 件）を検出（実行後スクラッチファイル削除済み、`git status` 無汚染確認済み）。また Group 2 テストコードで `E2E-06` デッドアサート、`assertErrorToastVisible` の `innerHTML` 判定、`E2E-08` 再失敗のデッドリンクすり抜け等を検出した。`PlayerBackNavigationE2ETests.fs`（期待値不変の有効 VP9 MP4 差し替え）および `VersionApiTests.fs` / `VersionE2ETests.fs`（`0.5.0` / `v0.5.0`）は適切であることを確認した。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/{app.js,index.html}`、`test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`、下記 §2 実行ログ。
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+- **対象関数/モジュール**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+- **破壊テストコード名**: `adversarial_qa_group2.mjs`（スクラッチ領域で実行後削除済み）
+- **実行コマンド**: `node "C:\Users\spjao\.gemini\antigravity-cli\brain\f28f0865-6014-4370-97af-7f218cba5b84\scratch\adversarial_qa_group2.mjs"`
+- **実行判定**: バグ検出（Red / 落とせた）— 14 件中 8 件 GREEN, 6 件 RED（うち実質バグ 5 件）
+- **実行ログ要約**:
+
+```text
+[RED] G2-ATK-01 & G2-ATK-13: resumeAutoplayBlocked() に状態ガードがなく checking_error 破壊＆同期2連打で play() 2回発行
+[RED] G2-ATK-02: player.error 存在時の resumeAutoplayBlocked() で loading 無限スピナー残留
+[RED] G2-ATK-03: MEDIA_ERR_ABORTED(1) / code=0 が MEDIA_ERR_SRC_NOT_SUPPORTED (isUnrecoverableMedia=true) と誤診断
+[RED/許容] G2-ATK-04: HTTP 502 ボディ読み取りハング時に TIMEOUT へ遷移 (design.md Decision 4 準拠)
+[RED] G2-ATK-14: モバイル 390x844 で player-slow-reload-btn 下端余白 37.7px (< 44px) 干渉リスク
+[GREEN] G2-ATK-05〜12: 404/422 ボディハング 5s タイムアウト、外部キャンセル、破損 JSON、無害 stalled、DT-08/11/13/14/15/19 確認
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `resumeAutoplayBlocked()` に `autoplay_blocked` 状態ガードがない（G2-ATK-01 / G2-ATK-13）
+
+- **内容**: 先頭に `if (!this.selectedVideo || this.playerLoadState !== "autoplay_blocked") return;` を追加すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 他状態破壊と連打二重発行を防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘2: `resumeAutoplayBlocked()` が `player.error` 存在時に無限 `loading` スピナーへ陥る（G2-ATK-02）
+
+- **内容**: `player.error` 存在時はリセット・再ロード（`mountPlayerAndStart` 経由）してから再生すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 無限スピナー固着を防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘3: `handleVideoError()` が `MEDIA_ERR_ABORTED(1)` / `code=0` を破損・非対応形式と誤診断する（G2-ATK-03）
+
+- **内容**: `1`→`MEDIA_ERR_ABORTED`、`3`→`MEDIA_ERR_DECODE`、`4`→`MEDIA_ERR_SRC_NOT_SUPPORTED`、その他→`MEDIA_ERR_UNKNOWN` へ正確に分類すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: 誤った破損案内と診断コード表示を防ぐため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘4: Group 2 テストコードのデッドアサート・甘いアサーション・ミューテーションすり抜け
+
+- **内容**: `E2E-06 (Desktop)` の `__observedBufferingOnSeek` アサート、`assertErrorToastVisible` の可視スタイル検証化、`E2E-08` 再失敗の `play()` 呼び出し回数増加確認・`NotSupportedError` 診断確認、`E2E-09` `DT-09` ログ/非rAF待機、`E2E-11` の `DT-08`/`DT-11` 追加、`E2E-06 (Mobile)` の `bottom - 36〜40` 検証・`playerRetryCount` 確認、`E2E-10 (Mobile)` の `DT-06` 解放イベント検証、`E2E-13 ③` の確認中スピナー検証を追加すること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: テストのミューテーション耐性と全項目実質検証を担保するため。
+- **対応コミット**: Group 2 Cycle 2 テスト修正
+
+### 指摘5: モバイル `390x844` における `player-slow-reload-btn` 下端余白リスク（G2-ATK-14）
+
+- **内容**: `translate-y-7 sm:translate-y-10` 等へ調整し、モバイル `bottom - 36〜40` 非遮断検証と両立させること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: モバイルコントロールバー操作領域との余裕確保のため。
+- **対応コミット**: Group 2 Cycle 2 修正
+
+### 指摘6: [参考] HTTP 502 等でのボディハング時 `TIMEOUT` 優先（G2-ATK-04）
+
+- **内容**: `design.md` Decision 4（単一 5 秒タイムアウト）および `E2E-13 ③-b` と整合するため設計トレードオフとして許容。
+- **重要度**: Suggestion
+- **対応方針**: 却下
+- **理由**: 仕様・設計と整合済みのため。
+- **対応コミット**: なし
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 2 対応後再レビュー
+
+---
+
+# Cycle 2 (Group 2): PG Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-28
+- **フェーズ**: apply
+- **タスク**: Group 2 (Cycle 2 再レビュー)
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2〜§3）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜4（§2〜§3）: Cycle 1 指摘の解消確認
+
+- **確認内容・回答**:
+  Cycle 1 指摘 1〜5 の解消を確認した（`resumeAutoplayBlocked()` の `playerLoadState === "autoplay_blocked"` ガード＆`!src || player.error` リセット再ロード、`beginPlaybackAttempt()` 共通化、`mediaErrorMap` による `1..4`/その他厳密分類、`res.ok` 時 `res.body?.cancel?.()`＋世代再照合、`!res.ok` ボディ読み取り理由コメント、`fetchWithTimeout` への `readBody` 統合、`overflow-y-auto`、および `translate-y-6 sm:translate-y-10` 調整）。新たな暗黙の仮定・例外握りつぶし・アンチパターンは残存しない。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（7〜64, 1728〜1880, 1998〜2165行目付近）、`src/TagBasedVideoManager/wwwroot/index.html`（2763〜3120行目付近）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `player-autoplay-overlay` 側の冗長 `<img :key="thumbVideo.id">` 残存（軽微）
+
+- **内容**: `player-autoplay-overlay` 内の `<img :key="thumbVideo.id">` は親 `<template x-for :key="thumbVideo.id">` と重複している。
+- **重要度**: Suggestion
+- **対応方針**: 却下
+- **理由**: 動作上の実害がなくテスト全件 Pass 済みのため、LGTM を阻害しない軽微事項として現状許容する。
+- **対応コミット**: なし
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: [HOLD-04]（Group 1 Cycle 1 から継続・`reviews.md` 記録済み）
+- **解消済み保留タグ**: なし
+- **次のアクション**: Group 2 完了処理（`qa-reviewer` 確認・Gate 2・コミット）を経て Group 3 へ進む
+
+---
+
+# Cycle 2 (Group 2): QA Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-29
+- **フェーズ**: apply
+- **タスク**: Group 2 (Cycle 2 再レビュー)
+- **レビュアー**: qa
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§1 Adversarial QA）, openspec/templates/checklist_apply_test.md（§1〜§4）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `src/TagBasedVideoManager/wwwroot/index.html`, `test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜5: Cycle 1 指摘の解消確認・新規 Adversarial QA・テスト再検証
+
+- **確認内容・回答**:
+  Cycle 1 指摘（`G2-ATK-01`〜`G2-ATK-14` および `fetchWithTimeout` 統合回帰）は 19/20 ケース GREEN を確認したが、新規攻撃 `G2-ATK-15`（`await res.body.cancel()` ハング時の `checking_error` 固着）を 1 件検出した（実行後スクラッチファイル削除済み、`git status` 無汚染確認済み）。またテストコード側では、`E2E-10 (Desktop/Mobile)` および `E2E-07` `idle` 検証において `<template x-if="selectedVideo">` アンマウント後の `document.getElementById('mainPlayer') === null` により `if (v)` ブロックがスキップされていた空振りを検出した。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（L2112）、`src/TagBasedVideoManager/wwwroot/index.html`（L2747）、`test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`（L1698-1710, L2096-2107, L2229-2240）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+- **対象関数/モジュール**: `fetchWithTimeout`, `beginPlaybackAttempt`, `resumeAutoplayBlocked`, `handleVideoError`（`src/TagBasedVideoManager/wwwroot/app.js`）、`index.html`
+- **破壊テストコード名**: `adversarial_qa_group2_c2.mjs`（スクラッチ領域で実行後削除済み）
+- **実行コマンド**: `node "C:\Users\spjao\.gemini\antigravity-cli\brain\a3b4390d-0ab7-411f-8d8b-7a7d47a8cbbe\scratch\adversarial_qa_group2_c2.mjs"`
+- **実行判定**: バグ検出（Red / 落とせた）— 20 件中 19 件 GREEN、1 件 RED（`G2-ATK-15`）
+- **実行ログ要約**:
+
+```text
+[GREEN] G2-ATK-01〜G2-ATK-14, G2-ATK-16〜G2-ATK-19 (19件堅牢性確認)
+[RED]   G2-ATK-15: HTTP 206 応答で res.body.cancel() がハングした場合、await がタイムアウト保護外のため checking_error に永久固着する
+```
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: `E2E-10 (Desktop/Mobile)` の `DT-06` 解放イベント検証（および `E2E-07` `idle` 検証）が `x-if` アンマウント後の `if (v)` デッドブランチで未実行となっている
+
+- **内容**: 閉鎖操作前に `window.__lastMainPlayer = document.getElementById('mainPlayer')` で要素参照を退避し、閉鎖後に `Boolean(window.__lastMainPlayer)` をアサートした上で同要素へ解放イベント（`emptied`, `abort`, `waiting`, `stalled`, `error` / `E2E-07` は `canplay`, `seeked`）を発火させ、検証後に参照をクリアすること。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: `DT-06` 解放イベント非再点灯検証の実質未実行（ミューテーションすり抜け）を解消するため。
+- **対応コミット**: Group 2 Cycle 3 修正
+
+### 指摘2: `handleVideoError()` の `await res.body?.cancel?.()` がタイムアウト保護外で `checking_error` 永久固着リスクがある（`G2-ATK-15`）
+
+- **内容**: `await res.body?.cancel?.()` を `await` せず fire-and-forget（`Promise.resolve(res.body?.cancel?.()).catch(...)`）に変更し、`checking_error` からのエラー確定遷移をブロックしないようにすること。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: `G2-ATK-15` で固着を再現済みであり、数行の安全な変更で解消できるため。
+- **対応コミット**: Group 2 Cycle 3 修正
+
+### 指摘3: テストの微細な改善余地（非ブロッキングメモ）
+
+- **内容**: `assertErrorToastVisible` canvas フォールバックの alpha 除算不要、`E2E-09` ステップ 3 の `await Promise.resolve()`、`E2E-13 ③` 中間スピナーサンプリング（いずれも実害なし）。
+- **重要度**: Suggestion
+- **対応方針**: 却下
+- **理由**: 機能・安全性・テスト有効性への実害がないため。
+- **対応コミット**: なし
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: 指摘1・指摘2の対応後、Cycle 3 差分再レビューへ進む
+
+---
+
+# Cycle 3 (Group 2): QA Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-29
+- **フェーズ**: apply
+- **タスク**: Group 2 (Cycle 3 再レビュー)
+- **レビュアー**: qa
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§1 Adversarial QA）, openspec/templates/checklist_apply_test.md（§1〜§4）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/app.js`, `test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜2: Cycle 2 指摘1・2の解消確認および破壊テスト再実行
+
+- **確認内容・回答**:
+  `handleVideoError()` 内 `res.body?.cancel?.()` の非ブロッキング化（`G2-ATK-15`〜`G2-ATK-15d`）および回帰ケース（`G2-ATK-01/13`, `G2-ATK-02/03`, `G2-ATK-04/07/16`, `G2-ATK-20`）の計 8 ケースが全件 GREEN（`unhandledRejection` 0 件）となった（実行後スクラッチファイル削除・`git status` 無汚染確認済み）。また `E2E-07` および `E2E-10 (Desktop/Mobile)` の閉鎖前 `window.__lastMainPlayer` 退避＋`Boolean` アサート＋解放イベント実発火によるミューテーション耐性回復を確認した。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/app.js`（L2110-2124）、`test/TagBasedVideoManager.Tests/E2E/VideoPlayerLoadingFeedbackE2ETests.fs`（L1697-1713, L2099-2290）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+- **対象関数/モジュール**: `handleVideoError`（`res.body?.cancel?.()` 非ブロッキング化）、`resumeAutoplayBlocked`、`fetchWithTimeout`、`closeVideoInternal`（`src/TagBasedVideoManager/wwwroot/app.js`）
+- **破壊テストコード名**: `adversarial_qa_group2_c3.mjs`（スクラッチ領域で実行後削除済み）
+- **実行コマンド**: `node "C:\Users\spjao\.gemini\antigravity-cli\brain\a3b4390d-0ab7-411f-8d8b-7a7d47a8cbbe\scratch\adversarial_qa_group2_c3.mjs"`
+- **実行判定**: 堅牢性確認（Green / 落とせず）— 8 件中 8 件 GREEN、0 件 RED、`unhandledRejection` 0 件
+- **実行ログ要約**:
+
+```text
+G2-ATK-15〜15d, G2-ATK-01/13, 02/03, 04/07/16, G2-ATK-20: 8 attacks executed, 0 RED, 8 GREEN, 0 unhandledRejection.
+```
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 2 指摘 1・2 ともに適切に修正され、破壊テスト 8 件全件 GREEN・ミューテーション耐性回復を確認済み。）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Gate 2・Group 2 コミットを経て Group 3 へ進行
