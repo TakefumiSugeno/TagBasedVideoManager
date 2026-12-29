@@ -1464,3 +1464,83 @@ G2-ATK-15〜15d, G2-ATK-01/13, 02/03, 04/07/16, G2-ATK-20: 8 attacks executed, 0
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: なし
 - **次のアクション**: Gate 2（全テスト一括実行・カバレッジ検証）へ進行
+
+---
+
+# Apply Completion Verify: SE Reviewer（apply-verify）
+
+- **日時**: 2026-12-30
+- **フェーズ**: apply-verify
+- **タスク**: Apply 完了時 Verify（全タスク 1.1〜2.3 完了・タスク 3.1 DoD 実行済み確認）
+- **レビュアー**: se (se-reviewer)
+- **使用プロトコル**: .agents/skills/sdd-apply/references/verify-fallback.md
+- **対象成果物**: openspec/changes/video-player-loading-feedback/{.openspec.yaml,proposal.md,specs/video-library/spec.md,design.md,mockup.html,test_plan.md,tasks.md,reviews.md}、openspec/specs/video-library/spec.md、src/TagBasedVideoManager/TagBasedVideoManager.fsproj、src/TagBasedVideoManager/wwwroot/{app.js,index.html}、test/TagBasedVideoManager.Tests/E2E/{VideoPlayerLoadingFeedbackE2ETests.fs,VersionE2ETests.fs,E2ETests.fs}、test/TagBasedVideoManager.Tests/Integration/VersionApiTests.fs、test/TestResults/TestRun_2026-12-30_01_44_04/、test/TestResults/mobile_04_immersive_player.png
+
+---
+
+## 1. 検証観点への回答（verify-fallback.md 全項目）
+
+### 観点1: Completeness（網羅性）
+
+- **確認内容・回答**:
+  - `tasks.md` の実装・レビュー系タスク（1.1〜1.3、2.1〜2.3）完了およびタスク 3.1 DoD エビデンスを確認済み。
+  - `specs/video-library/spec.md` の `ADDED` 2 要件・`MODIFIED` 1 要件すべてが `app.js` / `index.html` に実装され、`<video id="mainPlayer">` から旧 `:src` / `autoplay` / 宣言的 `@error` 属性が撤去されている（`controls` と `playsinline` のみ）。
+  - `/app.js?v=7`、`TagBasedVideoManager.fsproj` `<Version>0.5.0</Version>`、`VersionApiTests.fs` `"0.5.0"`、`VersionE2ETests.fs` `"v0.5.0"` の整合を確認済み。
+- **確認根拠**: `openspec/changes/video-player-loading-feedback/tasks.md`、`src/TagBasedVideoManager/TagBasedVideoManager.fsproj`、`src/TagBasedVideoManager/wwwroot/index.html`（L3, L51, L2649-L3150, L4469-L4520）、`src/TagBasedVideoManager/wwwroot/app.js`（L7-L64, L1290-L2170）、`VersionApiTests.fs`、`VersionE2ETests.fs`
+
+### 観点2: Correctness（正確性）
+
+- **確認内容・回答**:
+  - `test/TestResults/TestRun_2026-12-30_01_44_04/TestRun_2026-12-30_01_44_04_net10.0.trx`: `total="234" executed="234" passed="234" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0"` を直接確認。
+  - `coverage.cobertura.291226165057451.xml`: `TagBasedVideoManager` `line-rate` `85.66%`（`1835/2142`）、`branch-rate` `38.82%`（`1072/2761`、F# `.fs` ソース変更 0 行）。
+  - `E2ETests.fs` L148-L158（複数プロファイル結合時の `Count=0` 上書きバグ）および L132-L137（出力先探索不整合）に起因する V8 CDP 計測制約を `[HOLD-05]`（条件付き申し送り）として記録。品質自体は `VideoPlayerLoadingFeedbackE2ETests` 16/16 Pass・全 234 テスト Pass・破壊テスト 27/27 GREEN（Group 1: 19, Group 2: 8）・全 14 Scenario・`DT-01`..`DT-29`（`DT-21a`, `DT-21b` 含む）網羅で確認済み。
+  - `test/TestResults/mobile_04_immersive_player.png`（`390x844`）で見切れゼロ・重なりゼロを確認。再読み込みボタン内 `<i data-lucide="rotate-cw">` 未変換を `[HOLD-06]` として記録。
+- **確認根拠**: `TestRun_2026-12-30_01_44_04_net10.0.trx`、`coverage.cobertura.291226165057451.xml`、`E2ETests.fs`（L126-L160）、`mobile_04_immersive_player.png`、`app.js`、`test_plan.md`、`reviews.md`
+
+### 観点3: Coherence（一貫性）
+
+- **確認内容・回答**: `design.md` の 7 状態機械・世代束縛リスナー・単一 5 秒タイムアウト＋外部キャンセル、`[playerLoad]` 構造化ログ・日本語 XML コメント規約への準拠を確認済み。
+- **確認根拠**: `design.md`、`app.js`、`index.html`、`reviews.md`
+
+### 観点4: メイン仕様 SSoT 整合とロールバック安全性
+
+- **確認内容・回答**: `openspec/specs/video-library/spec.md` と矛盾・競合なし。バックエンド API・DB スキーマ変更 0 件であり `git revert` のみで安全にロールバック可能。`[HOLD-01]`〜`[HOLD-06]` の連番管理・整合を確認済み。
+- **確認根拠**: `openspec/specs/video-library/spec.md`、`openspec/changes/video-player-loading-feedback/specs/video-library/spec.md`、`reviews.md`
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（Apply 完了時 Verify フェーズ。Group 1 Cycle 3: 19/19 GREEN、Group 2 Cycle 3: 8/8 GREEN を `reviews.md` にて確認済み）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: [HOLD-05] 既存 `E2ETests.fs` V8 CDP カバレッジ集計バグおよび出力先ディレクトリ不整合による計測制約
+
+- **内容**: `E2ETests.fs` L148-L158 が複数プロファイル結合時に `executed.[i] <- isExecuted` で上書きしているため `app.js` 差分カバレッジ数値が過小出力（全体 `34.8%` / 差分 `51.75%`）となり、L132-L137 も旧フォルダへ出力される既存ハーネス制約。
+- **重要度**: Minor
+- **対応方針**: 保留
+- **理由**: 既存テストハーネス由来のスコープ外事項であり、`VideoPlayerLoadingFeedbackE2ETests` 16/16 Pass・全 234 テスト Pass・破壊テスト 27/27 GREEN で品質担保できているため、Archive 時に `handover.md` へ転記する。
+- **対応コミット**: 保留（Archive 時に `handover.md` へ転記）
+
+### 指摘2: [HOLD-06] 一般エラーオーバーレイ動的表示時の `<i data-lucide="rotate-cw">` アイコン未変換
+
+- **内容**: `mobile_04_immersive_player.png` 上で動的 `x-if` 挿入された一般エラーオーバーレイの「再読み込み」ボタン内 `<i data-lucide="rotate-cw">` が SVG 変換されておらずラベルが右寄り（`setGenericPlaybackError()` 内 `refreshIcons()` 未呼び出し）。クリック機能への影響なし。
+- **重要度**: Suggestion
+- **対応方針**: 保留
+- **理由**: 軽微な見た目改善候補として Archive 時に `handover.md` へ転記する。
+- **対応コミット**: 保留（Archive 時に `handover.md` へ転記）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: `[HOLD-05]`（既存 `E2ETests.fs` V8 CDP 集計バグによる計測数値制約。全 234 テスト Pass・破壊テスト 27/27 GREEN で品質確認済み、UAT にてユーザー確認を仰ぐ）
+- **指摘サマリ**: `CRITICAL`: 0 件 / `WARNING`: 0 件 / `Not verified`（既存ハーネス制約申し送り）: 1 件（`[HOLD-05]`） / `SUGGESTION`: 1 件（`[HOLD-06]`）
+- **保留指摘（申し送り）**: [HOLD-01], [HOLD-02], [HOLD-03], [HOLD-04], [HOLD-05], [HOLD-06]
+- **解消済み保留タグ**: なし
+- **承認者**: se (se-reviewer)
+- **次のアクション**: `tasks.md` 3.1/3.2/3.3 更新・Prettier・Gate 2 通過・コミット後、UAT 提示へ進行

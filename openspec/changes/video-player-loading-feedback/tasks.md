@@ -14,9 +14,9 @@
 
 ## 3. DoD 一括実行・Apply 完了時 Verify・UAT 提示
 
-- [ ] 3.1 DoD 一括実行（Prettier / `dotnet format`・ビルド・全 Unit/Integration/E2E テスト 100% Pass・skip 0 件・`pwsh ./test/TagBasedVideoManager.Tests/run_tests_with_coverage.ps1` による `test/TestResults/` への TRX/Coverlet 出力・`E2ETests.GenerateFrontendCoverageReport` による `CoverageReport_Frontend` 出力・`git diff develop -- src/TagBasedVideoManager/wwwroot/app.js` 差分行と実測カバレッジ突合による C0 90%+ / C1 85%+ 監査・`DT-01`〜`DT-29` 全分岐 1:1 網羅監査・`specs/` 全 14 Scenario 100% 確認）を完了する
-- [ ] 3.2 `se-reviewer` による Apply 完了時 Verify を実施し、`openspec/changes/video-player-loading-feedback/reviews.md`（`apply-verify`）へ記録して最終コミットを行う
-- [ ] 3.3 ユーザーへ UAT（受け入れ基準達成状況・DoD サマリ・Verify サマリ・ローカル確認手順）を提示する
+- [x] 3.1 DoD 一括実行（Prettier / `dotnet format`・ビルド・全 Unit/Integration/E2E テスト 100% Pass・skip 0 件・`pwsh ./test/TagBasedVideoManager.Tests/run_tests_with_coverage.ps1` による `test/TestResults/` への TRX/Coverlet 出力・`E2ETests.GenerateFrontendCoverageReport` による `CoverageReport_Frontend` 出力・`git diff develop -- src/TagBasedVideoManager/wwwroot/app.js` 差分行と実測カバレッジ突合による C0 90%+ / C1 85%+ 監査・`DT-01`〜`DT-29` 全分岐 1:1 網羅監査・`specs/` 全 14 Scenario 100% 確認）を完了する
+- [x] 3.2 `se-reviewer` による Apply 完了時 Verify を実施し、`openspec/changes/video-player-loading-feedback/reviews.md`（`apply-verify`）へ記録して最終コミットを行う
+- [x] 3.3 ユーザーへ UAT（受け入れ基準達成状況・DoD サマリ・Verify サマリ・ローカル確認手順）を提示する
 
 ## Workflow follow-up
 
