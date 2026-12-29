@@ -1236,3 +1236,231 @@ G2-ATK-15〜15d, G2-ATK-01/13, 02/03, 04/07/16, G2-ATK-20: 8 attacks executed, 0
 - **保留指摘（申し送り）**: なし
 - **解消済み保留タグ**: なし
 - **次のアクション**: Gate 2・Group 2 コミットを経て Group 3 へ進行
+
+---
+
+# Cycle 1 (DoD Regression Fix): PG Reviewer（apply / モバイルトースト配置修正）
+
+- **日時**: 2026-12-29
+- **フェーズ**: apply
+- **タスク**: モバイルトースト配置修正（`src/TagBasedVideoManager/wwwroot/index.html` L4477 付近）の PG 批判的レビュー
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2, §3）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/index.html`（L4467-L4534）
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: 暗黙の前提（都合の良い思い込み）の告発
+
+- **確認内容・回答**:
+  - Playwright 想定の `env(safe-area-inset-bottom) = 0px` 環境ではヘッダー閉じるボタン・下部連続視聴バーと非干渉だが、`viewport-fit=cover` + `pb-safe` 併用ページにおいて固定 `bottom-20` では実機ノッチ端末（`34px`）で連続視聴バー・ボタンを 10〜23px 遮蔽する。
+  - `toast.detail` に高さ上限（`max-h-24 overflow-y-auto`）がなく長大パスで縦伸びしうるほか、640〜767px 帯で `sm:`（640px）とプレイヤー UI 基準 `md:`（768px）が不整合、さらに一括操作バー上端（80px）との余白が 0px となる点を検出した。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/index.html`（L9, L36-L48, L2536, L2649-L2665, L3090-L3125, L4467-L4534）、`src/TagBasedVideoManager/wwwroot/app.css`（L25-L27, L45-L51）
+
+### 設問2〜3（§2-2, §3-1）: 例外握りつぶし・冗長マークアップ
+
+- **確認内容・回答**: 新たな `catch` 節はなし。`success`/`error` の 2 SVG を包む不要な `<span x-show>` 2 組と `left-4 right-4` を `inset-x-4` へ統合することで約 27% 簡素化できる。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/index.html`（L4469-L4534）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: 固定 `bottom-20` への `env(safe-area-inset-bottom)` 未加算
+
+- **内容**: `bottom-20` は実機ノッチ端末で `pb-safe` によりせり上がる下部連続視聴バーと重なるため、`bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))]`（および本体 `max-h-[calc(100dvh-10rem)] overflow-y-auto`）へ修正すべき。
+- **重要度**: Major
+- **対応方針**: 採用
+- **理由**: `viewport-fit=cover` / `pb-safe` 下で実機操作ボタンを遮蔽しないため。
+- **対応コミット**: Cycle 2 で対応予定
+
+### 指摘2: `toast.detail` 高さ上限（`max-h-24 overflow-y-auto`）未設定
+
+- **内容**: HTTP 422 等の長大パス表示時にオーバーレイボタンや閉じるボタンへ干渉しないよう `max-h-24 overflow-y-auto` を追加する。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 長大パス時のはみ出し・ボタン遮蔽防止。
+- **対応コミット**: Cycle 2 で対応予定
+
+### 指摘3: トースト切替ブレイクポイント（`sm:` → `md:`）不整合
+
+- **内容**: プレイヤー UI 基準の `md:`（768px）と合わせて `sm:` → `md:`（`x-transition` 含む）へ統一する。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 640〜767px 帯での右上お気に入りボタンとの重なり防止。
+- **対応コミット**: Cycle 2 で対応予定
+
+### 指摘4: 一括操作バー上端との余白および冗長 `<span x-show>` 簡素化
+
+- **内容**: `5.5rem`（88px）による余白確保、`inset-x-4` 統合、`<span x-show>` ラッパー 2 組削除を行う。
+- **重要度**: Minor
+- **対応方針**: 採用
+- **理由**: 可読性・余白確保・重複削減。
+- **対応コミット**: Cycle 2 で対応予定
+
+---
+
+## 4. 判定
+
+- **LGTM**: false
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Cycle 2 で指摘 1〜4 を反映して再レビュー
+
+---
+
+# Cycle 1 (DoD Regression Fix): QA Reviewer（apply / モバイルトースト配置修正）
+
+- **日時**: 2026-12-29
+- **フェーズ**: apply
+- **タスク**: モバイル 390x844 トースト通知位置修正（`src/TagBasedVideoManager/wwwroot/index.html` L4477）の批判的 QA レビュー
+- **レビュアー**: qa
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§1）, openspec/templates/checklist_apply_test.md
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/index.html`（L4477）
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+- **確認内容・回答**:
+  - `390x844` モバイルで `closeBtn`（`y=0..69px`）と `bottom-20` トースト（`y=696..764px`）の干渉解消および `>=640px` デスクトップの右上配置維持を確認。
+  - 一方、修正後スクリーンショット `test/TestResults/mobile_04_immersive_player.png`（`390x844`）にて、`toast` とは別箇所（`index.html:2745` `flex-1 md:flex-initial aspect-video` 等）に起因するモバイルプレイヤー横幅見切れを検出した（Cycle 2 にて併せて解消）。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/index.html`（L2650-L2755, L3075, L4477）、`test/TestResults/mobile_04_immersive_player.png`
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（1 行 CSS クラス差分レビュー。`pg-implementer` にて `MobileE2ETests` 7/7 Pass、`VideoPlayerLoadingFeedbackE2ETests` 16/16 Pass 確認済み）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: 実機 iOS Safe Area 対応・`mobile_04_immersive_player.png` モバイル横幅見切れメモ
+
+- **内容**: iOS ノッチ端末向け `env(safe-area-inset-bottom)` 考慮余地、および `index.html:2745`/`3075` 付近のモバイル 390px 横幅見切れ（別箇所起因）を報告。
+- **重要度**: Suggestion
+- **対応方針**: 採用（別タスクではなく Cycle 2 修正対象として統合対応）
+- **理由**: モバイル `390x844` の一般エラーオーバーレイカード右側が見切れていたため、DoD 完了前に確実に解消する。
+- **対応コミット**: Cycle 2 で対応予定
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: PG Reviewer 指摘・別件モバイル見切れ修正後に Cycle 2 再レビュー＋全体 DoD 実行
+
+---
+
+# Cycle 2 (DoD Regression Fix): PG Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-29
+- **フェーズ**: apply
+- **タスク**: モバイルトースト配置修正およびモバイル 390px 横幅見切れ対応（Cycle 2 差分再レビュー）
+- **レビュアー**: pg
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§2, §3）
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/index.html`（L3, L108/L113, L2745, L2936/L3010/L3075, L4469-L4525）、`test/TestResults/mobile_04_immersive_player.png`
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1（§2-1）: Cycle 1 指摘 1〜4 の解消確認と追加修正の暗黙の仮定・副作用検証
+
+- **確認内容・回答**:
+  - Cycle 1 指摘 1〜4（`bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))]`、`toast.detail` の `max-h-24 overflow-y-auto`・本体 `max-h-[calc(100dvh-10rem)] overflow-y-auto`、`sm:` → `md:` 統一、一括操作バーとの 8px 余白、`<span x-show>` 簡素化）がすべて反映されている。
+  - 追加修正（`<html>` `overflow-x-hidden`、`<body>` `relative`、L2745 `flex-1 w-full min-w-0 min-h-0 md:flex-initial md:aspect-video`、オーバーレイカード `w-full`）により初期包含ブロック膨張・横幅見切れが解消され、`z-index` や `md:` デスクトップ寸法への副作用もない。
+  - 最新 `test/TestResults/mobile_04_immersive_player.png` でヘッダー・中央一般エラーカード・下部トースト・連続視聴バーがすべて見切れゼロ・非重複で表示されることを確認済み。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/index.html`（L3, L108, L2745, L2936/L3010/L3075, L4469-L4525）、`test/TestResults/mobile_04_immersive_player.png`
+
+### 設問2〜3（§2-2, §3-1）: 例外握りつぶし・簡素化確認
+
+- **確認内容・回答**: 例外処理変更なし。`inset-x-4` 統合と `<span x-show>` 削除により冗長性を削減済み。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/index.html`（L4469-L4525）
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（PG Reviewer 担当外）
+
+---
+
+## 3. 指摘事項
+
+### 指摘1: （既存・参考）一般エラーオーバーレイ「再読み込み」ボタンの Lucide アイコン未描画によるテキスト右寄り
+
+- **内容**: `mobile_04_immersive_player.png` 上の `<i data-lucide="rotate-cw">` 描画タイミングに関する参考所見（本修正差分外）。
+- **重要度**: Minor
+- **対応方針**: 却下
+- **理由**: 今回の配置・横幅修正のスコープ外であり非ブロッキングのため。
+- **対応コミット**: なし
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Gate 2（DoD 一括実行）通過後、Verify へ進行
+
+---
+
+# Cycle 2 (DoD Regression Fix): QA Reviewer（apply / 差分再レビュー）
+
+- **日時**: 2026-12-29
+- **フェーズ**: apply
+- **タスク**: モバイル `390x844` トースト配置・横幅見切れ修正（`src/TagBasedVideoManager/wwwroot/index.html`）Cycle 2 差分再レビュー
+- **レビュアー**: qa
+- **使用プロトコル**: openspec/templates/checklist_apply_impl.md（§1）, openspec/templates/checklist_apply_test.md
+- **対象成果物**: `src/TagBasedVideoManager/wwwroot/index.html`（L3, L108, L2745, L2936, L3010, L3075, L4472-4518）
+
+---
+
+## 1. 挑戦的設問への回答（担当セクションのみ）
+
+### 設問1〜2: モバイル 390x844 干渉・Safe Area・デスクトップ回帰・`E2E-04` 契約確認
+
+- **確認内容・回答**:
+  - 最新 `test/TestResults/mobile_04_immersive_player.png`（`390x844`）にてヘッダー（閉じる・タイトル・星）、中央エラーカード（`w-full max-w-md`）、トースト、連続視聴バー（`1 / 3`）がすべて見切れ・重なりゼロで収まっていることを確認。
+  - `<html>` `overflow-x-hidden` に対する `position: sticky` 要素は `index.html` 内に 0 件であり副作用なし。`bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))]` は `inset-bottom` `0px`/`34px` 双方で連続視聴バーと `19px` 余白を維持。
+  - `md:` 統一・`MultiVideoDirsE2ETests` `E2E-04` の必須クラス維持を確認済み（`MultiVideoDirsE2ETests` は Step 2 DoD 一括実行で最新コードに対する再確認を実施）。
+- **確認根拠**: `src/TagBasedVideoManager/wwwroot/index.html`（L3, L108, L2543, L2745, L2936, L3010, L3075, L4472-4518）、`test/TestResults/mobile_04_immersive_player.png`
+
+---
+
+## 2. Adversarial QA（破壊テスト実行結果）
+
+対象外（HTML/CSS レイアウト修正差分レビュー。`pg-implementer` にて `MobileE2ETests` 7/7 Pass、`VideoPlayerLoadingFeedbackE2ETests` 16/16 Pass 確認済み）
+
+---
+
+## 3. 指摘事項
+
+なし（理由: Cycle 1 の全課題を解消し、最新スクリーンショットおよびレイアウト契約の整合を確認済み。）
+
+---
+
+## 4. 判定
+
+- **LGTM**: true
+- **条件付きLGTM**: なし
+- **保留指摘（申し送り）**: なし
+- **解消済み保留タグ**: なし
+- **次のアクション**: Gate 2（全テスト一括実行・カバレッジ検証）へ進行

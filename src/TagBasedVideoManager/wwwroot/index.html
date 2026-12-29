@@ -1,6 +1,6 @@
 <!doctype html>
 
-<html lang="ja" class="h-full">
+<html lang="ja" class="h-full overflow-x-hidden">
   <head>
     <meta charset="UTF-8" />
 
@@ -105,7 +105,7 @@
   </head>
 
   <body
-    class="h-full h-dvh bg-slate-950 text-slate-100 overflow-hidden flex flex-col pt-safe select-none"
+    class="relative h-full h-dvh bg-slate-950 text-slate-100 overflow-hidden flex flex-col pt-safe select-none"
     x-data="videoManager()"
   >
     <!-- 背景の光彩エフェクト -->
@@ -2742,7 +2742,7 @@
         <!-- 動画再生画面 -->
 
         <div
-          class="flex-1 md:flex-initial aspect-video bg-black flex items-center justify-center overflow-hidden relative"
+          class="flex-1 w-full min-w-0 min-h-0 md:flex-initial md:aspect-video bg-black flex items-center justify-center overflow-hidden relative"
         >
           <template x-if="selectedVideo">
             <video
@@ -2933,7 +2933,7 @@
               class="absolute inset-0 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30 overflow-y-auto"
             >
               <div
-                class="bg-slate-900 border border-red-500/80 rounded-2xl p-6 max-w-lg shadow-2xl space-y-4"
+                class="bg-slate-900 border border-red-500/80 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4"
               >
                 <div
                   class="w-14 h-14 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-2xl shadow-inner"
@@ -3007,7 +3007,7 @@
               class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30 overflow-y-auto"
             >
               <div
-                class="bg-slate-900 border border-red-500/80 rounded-2xl p-6 max-w-lg shadow-2xl space-y-4"
+                class="bg-slate-900 border border-red-500/80 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4"
               >
                 <div
                   class="w-14 h-14 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-2xl shadow-inner"
@@ -3072,7 +3072,7 @@
               class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-30 overflow-y-auto"
             >
               <div
-                class="bg-slate-900 border border-red-500/70 rounded-2xl p-5 max-w-md shadow-2xl space-y-3.5"
+                class="bg-slate-900 border border-red-500/70 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-3.5"
               >
                 <div
                   class="w-11 h-11 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-lg"
@@ -4469,47 +4469,42 @@
     <div
       x-show="toast.show"
       x-transition:enter="transition ease-out duration-300"
-      x-transition:enter-start="opacity-0 translate-y-2 sm:translate-y-0 sm:translate-x-2"
-      x-transition:enter-end="opacity-100 translate-y-0 sm:translate-x-0"
+      x-transition:enter-start="opacity-0 translate-y-2 md:translate-y-0 md:translate-x-2"
+      x-transition:enter-end="opacity-100 translate-y-0 md:translate-x-0"
       x-transition:leave="transition ease-in duration-200"
       x-transition:leave-start="opacity-100"
       x-transition:leave-end="opacity-0"
-      class="fixed top-4 left-4 right-4 sm:left-auto sm:top-5 sm:right-5 z-[60] sm:max-w-md sm:w-full bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex items-start space-x-3"
+      class="fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:left-auto md:bottom-auto md:top-5 md:right-5 z-[60] md:max-w-md md:w-full max-h-[calc(100dvh-10rem)] overflow-y-auto bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-2xl backdrop-blur-md flex items-start space-x-3"
       style="display: none"
     >
       <div
         class="p-2 rounded-xl flex-shrink-0"
         :class="toast.type === 'success' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'"
       >
-        <span x-show="toast.type === 'success'" class="inline-flex">
-          <svg
-            class="w-5 h-5 fill-none stroke-current"
-            viewBox="0 0 24 24"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-            <polyline points="22 4 12 14.01 9 11.01"></polyline>
-          </svg>
-        </span>
-        <span
+        <svg
+          x-show="toast.type === 'success'"
+          class="w-5 h-5 fill-none stroke-current"
+          viewBox="0 0 24 24"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+          <polyline points="22 4 12 14.01 9 11.01"></polyline>
+        </svg>
+        <svg
           x-show="toast.type !== 'success'"
-          class="inline-flex"
+          class="w-5 h-5 fill-none stroke-current"
+          viewBox="0 0 24 24"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
           style="display: none"
         >
-          <svg
-            class="w-5 h-5 fill-none stroke-current"
-            viewBox="0 0 24 24"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="12" y1="8" x2="12" y2="12"></line>
-            <line x1="12" y1="16" x2="12.01" y2="16"></line>
-          </svg>
-        </span>
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
       </div>
 
       <div class="flex-1 min-w-0">
@@ -4519,7 +4514,7 @@
         ></p>
         <template x-if="toast.detail">
           <div
-            class="mt-1 text-xs text-slate-300 font-mono bg-black/40 p-2 rounded border border-white/10 break-all leading-relaxed whitespace-pre-wrap"
+            class="mt-1 max-h-24 overflow-y-auto text-xs text-slate-300 font-mono bg-black/40 p-2 rounded border border-white/10 break-all leading-relaxed whitespace-pre-wrap"
             x-text="toast.detail"
           ></div>
         </template>
