@@ -3,11 +3,11 @@
 # =============================================================================
 # ffmpegのGPUアクセラレーション対応について:
 #   - CPU処理 (デフォルト): 変更不要。このファイルをそのまま使用してください。
-#   - AMD GPU (ROCm/VAAPI): 変更不要。docker-compose.yml のコメントを参照してください。
-#   - NVIDIA GPU (CUDA): 変更不要。docker-compose.yml のコメントを参照してください。
+#   - AMD GPU (ROCm/VAAPI): 変更不要。scripts/deploy.sh により /dev/dri が自動付与されます。
+#   - NVIDIA GPU (CUDA): 変更不要。scripts/deploy.ps1 または scripts/deploy.sh により --gpus all が自動付与されます。
 #
 # ※ ffmpeg のハードウェアデコードオプション (-hwaccel auto) はアプリ内で
-#    自動設定されます。GPUリソースの付与は docker-compose.yml 側で行います。
+#    自動設定されます。GPUリソースの付与はデプロイスクリプト (scripts/deploy.ps1 / scripts/deploy.sh) で行います。
 # =============================================================================
 
 # 1. ビルドステージ
@@ -15,12 +15,12 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # プロジェクトファイルをコピーして復元 (レイヤーキャッシュ最適化)
-COPY ["src/TagBasedVideoManager.fsproj", "./src/"]
-RUN dotnet restore "./src/TagBasedVideoManager.fsproj"
+COPY ["src/TagBasedVideoManager/TagBasedVideoManager.fsproj", "./src/TagBasedVideoManager/"]
+RUN dotnet restore "./src/TagBasedVideoManager/TagBasedVideoManager.fsproj"
 
 # ソースコードをコピーしてパブリッシュ
-COPY src/ ./src/
-WORKDIR /src/src
+COPY src/TagBasedVideoManager/ ./src/TagBasedVideoManager/
+WORKDIR /src/src/TagBasedVideoManager
 RUN dotnet publish "TagBasedVideoManager.fsproj" -c Release -o /app/publish /p:UseAppHost=false
 
 # 2. ランタイムステージ
@@ -43,7 +43,6 @@ RUN mkdir -p /app/videos /app/data/thumbnails
 
 # 環境変数のデフォルト設定
 ENV PORT=5620
-ENV VIDEO_DIR=/app/videos
 ENV THUMBNAIL_DIR=/app/data/thumbnails
 ENV DATABASE_PATH=/app/data/metadata.db
 EXPOSE 5620

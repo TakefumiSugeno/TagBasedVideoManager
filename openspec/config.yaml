@@ -1,0 +1,99 @@
+schema: spec-driven
+
+# ---------------------------------------------------------------------------
+# openspec-kit 汎用設定（TagBasedVideoManager 固有設定統合版）
+# ---------------------------------------------------------------------------
+
+reviews:
+  required_phases: [propose, apply]
+  max_review_cycles: 3
+  levels:
+    L1: "軽微変更（typo・設定微調整・局所修正）: skip_specs可、Proposeはse-reviewerのみ可、Applyはメイン兼任可＋PG/QA・Verify"
+    L2: "通常変更（機能追加・仕様変更・UI変更・通常バグ修正）: 全成果物＋test_plan.md必須、Tester/PG/Reviewer完全分業＋se-reviewer Verify"
+    L3: "大規模変更（アーキテクチャ・破壊的・DB変更）: L2＋移行/ロールバック計画、設計変更時もse-reviewer必須＋完了時Verify"
+  roles:
+    - name: qa-tester
+      file: "openspec/agents/qa-tester.md"
+      perspective: "テスト計画（test_plan.md）策定・TDD Red先行テスト実装・結合/E2Eテスト実装（本実装の編集禁止）"
+      phases: [propose, apply]
+    - name: pg-implementer
+      file: "openspec/agents/pg-implementer.md"
+      perspective: "TDD Green実装・Refactor（既存Redテストの無断改ざん・skip化・TODO残し・空catch禁止）"
+      phases: [apply]
+    - name: user-reviewer
+      file: "openspec/agents/user-reviewer.md"
+      perspective: "ブラインド仕様比較（異常系・境界条件の先出し突合）・初心者視点でのZero-State/Error-State体験・ドキュメントWhy欠落の批判的レビュー（担当§1/§4）"
+      phases: [propose]
+    - name: se-reviewer
+      file: "openspec/agents/se-reviewer.md"
+      perspective: "外部依存ハング・切断時の故障シミュレーション・状態不整合・可観測性・技術的負債の批判的レビュー（Propose §2/§3/§5・L3 Apply）、および Apply 完了時 Verify（SSoT整合・ロールバック安全性）"
+      phases: [propose, apply]
+    - name: pg-reviewer
+      file: "openspec/agents/pg-reviewer.md"
+      perspective: "暗黙の仮定・例外握りつぶし告発・過剰抽象化を削る30%コード削減リファクタ提案の批判的レビュー（checklist_apply_impl.md §2〜§3）"
+      phases: [apply]
+    - name: qa-reviewer
+      file: "openspec/agents/qa-reviewer.md"
+      perspective: "Adversarial QA（例外終了させる破壊テスト作成・実行、checklist_apply_impl.md §1）およびトートロジー・甘いアサーション告発（checklist_apply_test.md）"
+      phases: [apply]
+
+  gate_script: "openspec/scripts/verify-gate.ps1"
+  skills: # 代表パス（他 3 エージェント環境 .github/skills/, .opencode/skills/, .hermes/skills/ 等では自ディレクトリ配下の同スキルへ読み替え）
+    propose: ".agents/skills/sdd-propose/SKILL.md"
+    apply: ".agents/skills/sdd-apply/SKILL.md"
+    archive: ".agents/skills/sdd-archive/SKILL.md"
+
+  templates:
+    review_record: "openspec/templates/review_record.md"
+    test_plan: "openspec/templates/test_plan.md"
+    handover: "openspec/templates/handover.md"
+    pr_body: "openspec/templates/pr_body.md"
+    verify_fallback: ".agents/skills/sdd-apply/references/verify-fallback.md"
+    checklist:
+      propose: "openspec/templates/checklist_propose.md"
+      apply_impl: "openspec/templates/checklist_apply_impl.md"
+      apply_test: "openspec/templates/checklist_apply_test.md"
+
+context: |
+  Language: Japanese
+  All artifacts must be written in Japanese.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  # プロジェクト固有コンテキスト
+  - 開発手法: OpenSpec SDD × TDD（ベース: develop、許可種別: feat / fix / refactor / chore）
+  - 技術スタック:
+    - Web: F# (.NET 10) + Giraffe, SQLite (Microsoft.Data.Sqlite + Dapper), FFmpeg / HTML5 + Alpine.js (CDN) + Tailwind CSS (CDN)（Node.js なし）
+    - Desktop / Test: Avalonia.FuncUI (Elmish MVU, FluentTheme ダークモード) / xUnit + FsUnit, Playwright, RenderTargetBitmap
+  - 固有制約:
+    - ソース・テストは 1:1 構成、エビデンス出力先: test/TestResults/（Git 管理外）、機密設定は .env（Web: PORT, VIDEO_DIRS, THUMBNAIL_DIR, DATABASE_PATH / Renamer: VIDEO_DIR）
+    - UI 変更時は単一ファイル mockup.html 作成。SemVer 2.0.0 は Web / Renamer 独立（初期 0.1.0, .fsproj <Version>, L1=Patch / L2=Minor / L3・指示=Major）
+  - TDD・レビュー・ゲート共通規約:
+    - 3権分立 & 単一ライター原則: qa-tester（Red, 本実装禁止）→ pg-implementer（テスト非改ざんで Green/Refactor）→ Reviewer（reviews.md / tasks.md 編集は親のみ）
+    - 網羅基準: 単体 C0 全体80%+/差分90%+・C1 全体80%+/差分85%+・C2 100%（境界値必須）、結合 Fault Injection/状態遷移 100%、E2E specs/ 全 Scenario 100%
+    - 禁止・タグ: 外部I/O以外モック・テスト改ざん・skip 化・ハリボテ・TODO 残し・空 catch 禁止。保留指摘は [HOLD-01] 連番付与し Archive 時 handover.md へ全件転記
+    - フェーズゲート: 各移行時は verify-gate.ps1 -Gate <pre-propose|propose|apply|archive> の PASSED を必須とする（最大 3 サイクル）
+
+rules:
+  proposal:
+    - "開始前に Gate 0（develop 最新化・トピックブランチ作成・verify-gate.ps1 -Gate pre-propose）を通過する"
+    - "規模（L1/L2/L3）・変更種別（feat/fix/refactor/chore）・SemVer 方針・What & Why（fix は Root Cause 含む）・Non-goals・受け入れ基準（Given/When/Then）を明記する"
+    - "担当限定レビュー（L1: se-reviewer のみ可、L2/L3: user-reviewer §1/§4 + se-reviewer §2/§3/§5）を実施し、verify-gate.ps1 -Gate propose 通過後に合意する"
+  specs:
+    - "外部観測可能な振る舞いと openspec/specs/（SSoT）の無矛盾性を保ち、全要件に検証可能な Scenario（Happy/Zero-State/Negative）を付与する"
+  design:
+    - "責務分離・データフロー・エラー方針（L3 は移行/ロールバック手順）を記述し、L2/L3 は test_plan.md（目標/モック境界・トレーサビリティ・C2 表）を作成する"
+    - "UI 変更時は openspec/changes/<name>/mockup.html を作成する（タスク分割目安: 2 時間・3〜5 ファイル以内）"
+  tasks:
+    - "機能グループ（## 1. ...）単位に分け、fix 時は 1.1 を Root Cause 特定＋再現 Red テストとし、各グループに「qa-tester Red → pg-implementer Green/Refactor → グループレビュー & Gate 2」を配置する"
+    - "最終グループに「DoD 一括実行・se-reviewer Apply 完了時 Verify・UAT 提示」を配置する"
+
+operations:
+  apply:
+    guidance:
+      - "verify-gate.ps1 -Gate propose 通過後、グループ単位で Red → Green/Refactor → 担当限定レビュー（qa/pg-reviewer、L3・設計変更時は se-reviewer、Cycle 2+ は NG ロール×差分のみ）を回す"
+      - "グループ単位で自動フォーマット・静的解析・テストを実行し、Gate 2（verify-gate.ps1 -Gate apply）通過後に [x] 更新・コミットする（test/TestResults/ 除外）"
+      - "全グループ完了後に DoD 一括実行（全テスト Pass / skip 0 / C0・C1・C2 達成）を実施し、se-reviewer 1 体で Apply 完了時 Verify（openspec-verify-change 優先、不在時 verify_fallback）を reviews.md（apply-verify）へ記録後、UAT 承認を得る"
+  archive:
+    guidance:
+      - "UAT 承認後、Archive フェーズでは LLM サブエージェントを起動せず（起動ゼロ）、親が関連ドキュメント同期後に handover.md（UAT 承認・実績・未解消 [HOLD-01] 全件転記）を作成する"
+      - "verify-gate.ps1 -Gate archive の PASSED 確認後に openspec archive を実行し、フォーマット・commit・push・gh pr create --base develop（pr_body.md 準拠、承認なし merge 禁止）を行う"

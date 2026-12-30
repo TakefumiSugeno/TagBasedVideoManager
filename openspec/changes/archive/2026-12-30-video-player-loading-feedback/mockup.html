@@ -1,0 +1,1191 @@
+<!doctype html>
+<html lang="ja" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mockup: video-player-loading-feedback (Issue #51)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              slate: {
+                850: "#172033",
+                950: "#030712",
+              },
+            },
+          },
+        },
+      };
+    </script>
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"
+    ></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+      [x-cloak] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body
+    class="min-h-screen bg-slate-950 text-slate-100 flex flex-col"
+    x-data="mockupApp()"
+    @keydown.escape.window="if (selectedVideo) closePlayer(); else if (analyticsOpen) analyticsOpen = false;"
+  >
+    <!-- モックアップ制御バー -->
+    <div
+      class="sticky top-0 z-50 border-b border-indigo-500/30 bg-slate-900/95 backdrop-blur-md px-4 py-3 shadow-xl"
+    >
+      <div
+        class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+      >
+        <div class="flex items-center space-x-3">
+          <span
+            class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"
+            >UI Mockup</span
+          >
+          <div>
+            <h1 class="text-sm font-bold text-white">
+              Issue #51: 動画再生リアクション・ロード状態表示
+            </h1>
+            <p class="text-[11px] text-slate-400">
+              クリック直後の即時フィードバック・5秒遅延案内・バッファリング・自動再生ブロック・エラー回復
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- ビューポート切替 -->
+          <div
+            class="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs"
+          >
+            <button
+              @click="viewport = 'desktop'"
+              class="px-2.5 py-1 rounded-lg font-medium transition-all"
+              :class="viewport === 'desktop' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
+            >
+              デスクトップ
+            </button>
+            <button
+              @click="viewport = 'mobile'"
+              class="px-2.5 py-1 rounded-lg font-medium transition-all"
+              :class="viewport === 'mobile' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
+            >
+              モバイル (390px)
+            </button>
+          </div>
+
+          <!-- 一覧表示モード切替 -->
+          <div
+            class="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs"
+          >
+            <button
+              @click="listStyle = 'grid'"
+              class="px-2 py-1 rounded-lg font-medium transition-all"
+              :class="listStyle === 'grid' ? 'bg-slate-800 text-indigo-300' : 'text-slate-400 hover:text-slate-200'"
+            >
+              グリッド
+            </button>
+            <button
+              @click="listStyle = 'list'"
+              class="px-2 py-1 rounded-lg font-medium transition-all"
+              :class="listStyle === 'list' ? 'bg-slate-800 text-indigo-300' : 'text-slate-400 hover:text-slate-200'"
+            >
+              リスト
+            </button>
+            <button
+              @click="closePlayer(); analyticsOpen = true;"
+              class="px-2 py-1 rounded-lg font-medium transition-all text-slate-400 hover:text-violet-300"
+            >
+              統計モーダル
+            </button>
+          </div>
+
+          <!-- 一覧状態 / Zero-State 切替 -->
+          <button
+            @click="toggleZeroState()"
+            class="px-3 py-1.5 rounded-xl text-xs font-medium border transition-all"
+            :class="isZeroState ? 'bg-amber-500/20 border-amber-500/50 text-amber-300' : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'"
+          >
+            <span
+              x-text="isZeroState ? '通常一覧へ戻す' : 'Zero-State (0件)'"
+            ></span>
+          </button>
+
+          <!-- 自動遷移デモ -->
+          <button
+            @click="runDemoSequence()"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow"
+          >
+            ▶ 遷移デモ (読込→5秒遅延→再生)
+          </button>
+        </div>
+      </div>
+
+      <!-- プレイヤー状態プリセットボタン群 -->
+      <div class="max-w-7xl mx-auto mt-2.5 flex flex-wrap items-center gap-1.5">
+        <span class="text-[11px] text-slate-400 mr-1">プレイヤー状態:</span>
+        <button
+          @click="closePlayer()"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="!selectedVideo ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          1. 閉鎖（一覧）
+        </button>
+        <button
+          @click="applyPreset('loading_thumb')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'loading_thumb' && selectedVideo ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          2. ロード (サムネあり)
+        </button>
+        <button
+          @click="applyPreset('loading_nothumb')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'loading_nothumb' && selectedVideo ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          3. ロード (サムネなし/404)
+        </button>
+        <button
+          @click="applyPreset('slow_loading')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'slow_loading' && selectedVideo ? 'bg-amber-600/25 border-amber-500 text-amber-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          4. 5秒超過遅延 + 再読込
+        </button>
+        <button
+          @click="applyPreset('playing')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'playing' && selectedVideo ? 'bg-emerald-600/25 border-emerald-500 text-emerald-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          5. 再生中 (通常)
+        </button>
+        <button
+          @click="applyPreset('buffering')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'buffering' && selectedVideo ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          6. バッファリング
+        </button>
+        <button
+          @click="applyPreset('buffering_slow')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'buffering_slow' && selectedVideo ? 'bg-amber-600/25 border-amber-500 text-amber-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          7. バッファリング5秒遅延
+        </button>
+        <button
+          @click="applyPreset('autoplay_blocked')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'autoplay_blocked' && selectedVideo ? 'bg-violet-600/25 border-violet-500 text-violet-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          8. 自動再生ブロック (▶)
+        </button>
+        <button
+          @click="applyPreset('checking_error')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'checking_error' && selectedVideo ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          9. エラー確認中
+        </button>
+        <button
+          @click="applyPreset('generic_error')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'generic_error' && selectedVideo ? 'bg-red-600/25 border-red-500 text-red-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          10. 一般エラー (500/切断)
+        </button>
+        <button
+          @click="applyPreset('not_found_404')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'not_found_404' && selectedVideo ? 'bg-red-600/25 border-red-500 text-red-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          11. 404 不在整合
+        </button>
+        <button
+          @click="applyPreset('too_long_422')"
+          class="px-2.5 py-1 rounded-lg text-[11px] border transition-all"
+          :class="preset === 'too_long_422' && selectedVideo ? 'bg-red-600/25 border-red-500 text-red-200' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'"
+        >
+          12. 422 255B超過整合
+        </button>
+      </div>
+    </div>
+
+    <!-- プレビューフレーム -->
+    <div class="flex-1 flex justify-center p-4 md:p-6 overflow-auto">
+      <div
+        class="bg-slate-950 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col relative transition-all duration-300"
+        :class="viewport === 'mobile' ? 'w-[390px] h-[780px]' : 'w-full max-w-6xl min-h-[680px]'"
+      >
+        <!-- トースト通知 (赤色エラー / 成功) -->
+        <div
+          x-show="toast.show"
+          x-cloak
+          class="absolute bottom-4 right-4 left-4 z-50 flex justify-end pointer-events-none"
+        >
+          <div
+            class="pointer-events-auto max-w-md w-full sm:w-auto px-4 py-3 rounded-2xl border shadow-2xl backdrop-blur-md flex items-start space-x-3 text-xs"
+            :class="toast.type === 'error' ? 'bg-red-950/95 border-red-500/70 text-red-100' : 'bg-emerald-950/95 border-emerald-500/70 text-emerald-100'"
+          >
+            <span
+              class="text-base leading-none"
+              x-text="toast.type === 'error' ? '⚠️' : '✅'"
+            ></span>
+            <div class="flex-1 min-w-0 space-y-0.5">
+              <p class="font-semibold" x-text="toast.message"></p>
+              <p
+                x-show="toast.detail"
+                class="text-[10px] font-mono opacity-80 truncate"
+                x-text="toast.detail"
+              ></p>
+            </div>
+            <button
+              @click="toast.show = false"
+              class="text-slate-400 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <!-- アプリヘッダー -->
+        <header
+          class="border-b border-slate-800/80 bg-slate-900/95 px-4 py-3 flex items-center justify-between"
+        >
+          <div class="flex items-center space-x-2.5 min-w-0">
+            <div
+              class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0"
+            >
+              <i
+                data-lucide="play"
+                class="w-4 h-4 text-white fill-white/20"
+              ></i>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-sm text-white truncate"
+                  >Tag-Based Video Manager</span
+                >
+                <span
+                  class="px-1.5 py-0.5 text-[10px] font-mono rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0"
+                  >v0.5.0</span
+                >
+              </div>
+              <p class="text-[11px] text-slate-400 truncate">
+                クリック／タップで即時ローディング遷移を体験できます
+              </p>
+            </div>
+          </div>
+          <div class="text-[11px] text-slate-400 font-mono shrink-0 ml-2">
+            状態:
+            <span
+              class="text-indigo-300 font-semibold"
+              x-text="playerLoadState"
+            ></span>
+          </div>
+        </header>
+
+        <!-- メインコンテンツ（動画一覧 / Zero-State） -->
+        <main class="flex-1 p-4 overflow-y-auto">
+          <!-- Zero-State -->
+          <div
+            x-show="isZeroState"
+            x-cloak
+            class="h-full min-h-[360px] flex flex-col items-center justify-center text-center space-y-4 py-12"
+          >
+            <div
+              class="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500"
+            >
+              <i data-lucide="film" class="w-8 h-8"></i>
+            </div>
+            <div class="space-y-1">
+              <p class="text-sm font-semibold text-slate-300">
+                動画が見つかりませんでした
+              </p>
+              <p class="text-xs text-slate-500">
+                動画フォルダを同期してライブラリを更新してください。
+              </p>
+            </div>
+            <button
+              @click="isZeroState = false"
+              class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
+            >
+              ディレクトリ同期を実行する（サンプル動画を表示）
+            </button>
+          </div>
+
+          <!-- 動画一覧: グリッド表示 -->
+          <div
+            x-show="!isZeroState && listStyle === 'grid'"
+            class="grid"
+            :class="viewport === 'mobile' ? 'grid-cols-2 gap-2.5' : 'grid-cols-3 gap-4'"
+          >
+            <template x-for="video in videos" :key="video.id">
+              <div
+                @click="playVideo(video)"
+                class="group bg-slate-900/40 hover:bg-slate-900/70 border border-slate-850 hover:border-indigo-500/40 rounded-2xl overflow-hidden shadow-xl transition-all duration-150 flex flex-col cursor-pointer active:scale-[0.98]"
+              >
+                <div class="relative aspect-video bg-slate-950 overflow-hidden">
+                  <template x-if="video.thumbnailUrl && !video.thumbBroken">
+                    <img
+                      :src="video.thumbnailUrl"
+                      @error="video.thumbBroken = true"
+                      alt="Thumbnail"
+                      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </template>
+                  <template x-if="!video.thumbnailUrl || video.thumbBroken">
+                    <div
+                      class="w-full h-full flex flex-col items-center justify-center text-slate-600 bg-gradient-to-br from-slate-950 to-slate-900"
+                    >
+                      <i data-lucide="video" class="w-7 h-7 text-slate-700"></i>
+                      <span class="text-[10px] mt-1">No Thumbnail</span>
+                    </div>
+                  </template>
+                  <div
+                    class="absolute inset-0 bg-indigo-950/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity"
+                  >
+                    <div
+                      class="p-3 bg-indigo-600 rounded-full text-white shadow-lg"
+                    >
+                      <i data-lucide="play" class="w-4 h-4 fill-current"></i>
+                    </div>
+                  </div>
+                  <span
+                    class="absolute bottom-2 right-2 bg-slate-950/80 border border-slate-800 px-1.5 py-0.5 rounded text-[10px] font-mono text-slate-300"
+                    x-text="video.durationText"
+                  ></span>
+                </div>
+                <div class="p-3 space-y-2">
+                  <h3
+                    class="font-medium text-slate-200 truncate group-hover:text-white"
+                    :class="viewport === 'mobile' ? 'text-xs' : 'text-sm'"
+                    x-text="video.fileName"
+                  ></h3>
+                  <div
+                    class="flex items-center justify-between text-[10px] text-slate-500"
+                  >
+                    <span x-text="video.sizeText"></span>
+                    <span x-text="`再生: ${video.accessCount}回`"></span>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- 動画一覧: リスト表示 (PCリスト / モバイルスリムリスト押下リアクション確認) -->
+          <div
+            x-show="!isZeroState && listStyle === 'list'"
+            class="space-y-2.5"
+          >
+            <template x-for="video in videos" :key="video.id">
+              <div
+                @click="playVideo(video)"
+                class="bg-slate-900/35 hover:bg-slate-900/65 active:bg-slate-850 active:scale-[0.99] border border-slate-850 hover:border-indigo-500/40 rounded-2xl p-3 flex items-center justify-between transition-all duration-150 cursor-pointer"
+              >
+                <div class="flex items-center space-x-3 min-w-0 flex-1">
+                  <div
+                    class="relative aspect-video bg-slate-950 rounded-xl overflow-hidden shrink-0"
+                    :class="viewport === 'mobile' ? 'w-14' : 'w-28'"
+                  >
+                    <template x-if="video.thumbnailUrl && !video.thumbBroken">
+                      <img
+                        :src="video.thumbnailUrl"
+                        @error="video.thumbBroken = true"
+                        alt="Thumbnail"
+                        class="w-full h-full object-cover"
+                      />
+                    </template>
+                    <template x-if="!video.thumbnailUrl || video.thumbBroken">
+                      <div
+                        class="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-950 to-slate-900 text-slate-600"
+                      >
+                        <i data-lucide="video" class="w-4 h-4"></i>
+                      </div>
+                    </template>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <h3
+                      class="text-xs sm:text-sm font-medium text-slate-200 truncate"
+                      x-text="video.fileName"
+                    ></h3>
+                    <div
+                      class="flex items-center space-x-2 text-[10px] text-slate-500 mt-0.5"
+                    >
+                      <span x-text="video.durationText"></span>
+                      <span>•</span>
+                      <span x-text="video.sizeText"></span>
+                      <span>•</span>
+                      <span x-text="`${video.accessCount}回`"></span>
+                    </div>
+                  </div>
+                </div>
+                <span
+                  class="text-xs text-indigo-400 font-semibold ml-2 shrink-0"
+                  >▶ 再生</span
+                >
+              </div>
+            </template>
+          </div>
+        </main>
+
+        <!-- 統計・おすすめモーダル (再生トリガー押下リアクション確認) -->
+        <div
+          x-show="analyticsOpen"
+          x-cloak
+          @click.self="analyticsOpen = false"
+          class="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4"
+        >
+          <div
+            class="bg-slate-900 border border-slate-800 rounded-3xl max-w-xl w-full p-5 space-y-4 shadow-2xl"
+          >
+            <div
+              class="flex items-center justify-between border-b border-slate-800 pb-3"
+            >
+              <h3 class="text-sm font-bold text-slate-200">
+                統計・おすすめ動画（クリック押下リアクション確認）
+              </h3>
+              <button
+                @click="analyticsOpen = false"
+                class="text-slate-400 hover:text-white p-1"
+              >
+                ✕
+              </button>
+            </div>
+            <div class="space-y-2.5">
+              <template x-for="(video, index) in videos" :key="video.id">
+                <div
+                  @click="analyticsOpen = false; playVideo(video);"
+                  class="flex items-center space-x-3 p-3 bg-slate-950/50 hover:bg-slate-950 border border-slate-850 hover:border-indigo-500/40 rounded-xl transition-all duration-150 cursor-pointer active:scale-[0.98]"
+                >
+                  <span
+                    class="text-sm font-bold text-slate-500 w-5 text-center"
+                    x-text="index + 1"
+                  ></span>
+                  <div
+                    class="w-16 h-9 bg-slate-950 rounded overflow-hidden shrink-0"
+                  >
+                    <template x-if="video.thumbnailUrl">
+                      <img
+                        :src="video.thumbnailUrl"
+                        class="w-full h-full object-cover"
+                      />
+                    </template>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <p
+                      class="text-xs font-semibold text-slate-200 truncate"
+                      x-text="video.fileName"
+                    ></p>
+                    <p
+                      class="text-[10px] text-indigo-400"
+                      x-text="`再生数: ${video.accessCount} 回`"
+                    ></p>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- 動画プレイヤーモーダル (viewport 状態で PC / モバイル 390px を明確に切り替え) -->
+        <div
+          x-show="selectedVideo !== null"
+          x-cloak
+          @click.self="closePlayer()"
+          class="absolute inset-0 z-40 flex items-center justify-center backdrop-blur-md"
+          :class="viewport === 'mobile' ? 'bg-black p-0' : 'bg-slate-950/85 p-4'"
+        >
+          <div
+            class="overflow-hidden shadow-2xl w-full flex flex-col relative"
+            :class="viewport === 'mobile' ? 'bg-black border-0 rounded-none h-full justify-between' : 'bg-slate-900 border border-slate-800 rounded-3xl max-w-4xl justify-start'"
+          >
+            <!-- プレイヤーヘッダー -->
+            <div
+              class="flex items-center justify-between z-30 shrink-0 border-b"
+              :class="viewport === 'mobile' ? 'p-3 bg-slate-950/90 border-slate-850' : 'p-4 bg-transparent border-slate-800'"
+            >
+              <div class="flex items-center space-x-2 min-w-0 flex-1 pr-3">
+                <button
+                  x-show="viewport === 'mobile'"
+                  @click="closePlayer()"
+                  class="w-10 h-10 flex items-center justify-center text-slate-300 hover:text-white"
+                  title="プレイヤーを閉じる"
+                >
+                  <i data-lucide="chevron-down" class="w-6 h-6"></i>
+                </button>
+                <h3
+                  class="font-semibold text-slate-200 truncate"
+                  :class="viewport === 'mobile' ? 'text-xs' : 'text-sm'"
+                  x-text="selectedVideo?.fileName"
+                ></h3>
+              </div>
+              <div class="flex items-center space-x-2 shrink-0">
+                <span
+                  class="text-[11px] text-slate-400 bg-slate-950/70 border border-slate-800 px-2.5 py-1 rounded-xl"
+                  x-text="`再生: ${selectedVideo?.accessCount || 0}回`"
+                ></span>
+                <button
+                  x-show="viewport === 'desktop'"
+                  @click="closePlayer()"
+                  class="text-slate-400 hover:text-white p-1.5 hover:bg-slate-800 rounded-lg transition-colors"
+                  title="閉じる"
+                >
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- 動画表示エリア -->
+            <div
+              class="aspect-video bg-black flex items-center justify-center overflow-hidden relative"
+              :class="viewport === 'mobile' ? 'flex-1' : 'flex-initial'"
+            >
+              <!-- 疑似再生中映像（playing / buffering 時に表示） -->
+              <div
+                x-show="playerLoadState === 'playing' || playerLoadState === 'buffering'"
+                class="w-full h-full relative flex flex-col justify-end bg-gradient-to-tr from-slate-900 via-indigo-950/60 to-slate-900"
+              >
+                <div
+                  class="absolute inset-0 flex items-center justify-center pointer-events-none"
+                >
+                  <div class="text-center space-y-1 opacity-80 px-4">
+                    <div class="text-xs font-mono text-indigo-300">
+                      ▶ STREAMING VIDEO FRAME
+                    </div>
+                    <div
+                      class="text-sm font-semibold text-white/90 truncate max-w-xs"
+                      x-text="selectedVideo?.fileName"
+                    ></div>
+                  </div>
+                </div>
+                <!-- 擬似コントロールバー (buffering 中も操作可能であることを表現) -->
+                <div
+                  class="relative z-20 bg-gradient-to-t from-black/95 to-transparent px-4 py-2.5 space-y-2"
+                >
+                  <div
+                    class="h-1.5 w-full bg-slate-700 rounded-full overflow-hidden"
+                  >
+                    <div class="h-full w-1/3 bg-indigo-500 rounded-full"></div>
+                  </div>
+                  <div
+                    class="flex items-center justify-between text-[11px] text-slate-300"
+                  >
+                    <div class="flex items-center space-x-2">
+                      <button
+                        @click="applyPreset(playerLoadState === 'buffering' ? 'playing' : 'buffering')"
+                        class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px]"
+                      >
+                        シーク/バッファ切替
+                      </button>
+                      <span class="font-mono">01:24 / 04:12</span>
+                    </div>
+                    <span class="text-emerald-400 text-[10px]">操作可能</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 1. 初回ロード / 連続視聴切替 / エラー確認中 オーバーレイ -->
+              <div
+                x-show="selectedVideo && !playbackError && (playerLoadState === 'loading' || playerLoadState === 'checking_error')"
+                class="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center overflow-hidden"
+              >
+                <template
+                  x-if="selectedVideo?.thumbnailUrl && !thumbnailLoadFailed"
+                >
+                  <div class="absolute inset-0">
+                    <img
+                      :src="selectedVideo.thumbnailUrl"
+                      @error="thumbnailLoadFailed = true"
+                      alt=""
+                      class="w-full h-full object-cover scale-105 blur-md opacity-45"
+                    />
+                    <div class="absolute inset-0 bg-slate-950/70"></div>
+                  </div>
+                </template>
+                <template
+                  x-if="!selectedVideo?.thumbnailUrl || thumbnailLoadFailed"
+                >
+                  <div
+                    class="absolute inset-0 bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950/50"
+                  ></div>
+                </template>
+
+                <div
+                  class="relative z-10 flex flex-col items-center space-y-3.5 max-w-sm"
+                >
+                  <div
+                    class="w-12 h-12 rounded-full bg-slate-900/90 border border-indigo-500/40 flex items-center justify-center shadow-lg shadow-indigo-500/20"
+                  >
+                    <svg
+                      class="animate-spin w-6 h-6 text-indigo-400"
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                    >
+                      <circle
+                        class="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        stroke-width="4"
+                      ></circle>
+                      <path
+                        class="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                      ></path>
+                    </svg>
+                  </div>
+                  <div class="space-y-1">
+                    <p
+                      class="text-sm font-semibold text-white tracking-wide"
+                      x-text="playerLoadState === 'checking_error' ? '再生状態を確認中...' : (isSlowLoading ? '読み込みに時間がかかっています...' : '動画を読み込み中...')"
+                    ></p>
+                    <p
+                      class="text-[11px] text-slate-300/80"
+                      x-text="playerLoadState === 'checking_error' ? '再生できない原因を確認しています。' : (isSlowLoading ? 'サーバーまたはディスクの応答を待機しています。' : 'ストリームの準備が整い次第、再生を開始します。')"
+                    ></p>
+                  </div>
+                  <button
+                    x-show="playerLoadState === 'loading' && isSlowLoading"
+                    @click="retryPlayback()"
+                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg flex items-center space-x-1.5 transition-all active:scale-95"
+                  >
+                    <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i>
+                    <span>再読み込み</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 2. 再生中バッファリング表示 (buffering: コントロール非遮断のため上寄り配置) -->
+              <div
+                x-show="selectedVideo && !playbackError && playerLoadState === 'buffering'"
+                class="absolute inset-0 z-10 flex flex-col items-center justify-center pb-14 pointer-events-none p-4"
+              >
+                <div
+                  class="bg-slate-950/90 border border-indigo-500/40 backdrop-blur-md rounded-2xl px-4 py-2.5 shadow-2xl flex flex-col items-center space-y-2"
+                >
+                  <div class="flex items-center space-x-2.5">
+                    <svg
+                      class="animate-spin w-4 h-4 text-indigo-400"
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                    >
+                      <circle
+                        class="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        stroke-width="4"
+                      ></circle>
+                      <path
+                        class="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                      ></path>
+                    </svg>
+                    <span
+                      class="text-xs font-semibold text-slate-100"
+                      x-text="isSlowLoading ? '読み込みに時間がかかっています...' : 'バッファリング中...'"
+                    ></span>
+                  </div>
+                  <button
+                    x-show="isSlowLoading"
+                    @click="retryPlayback()"
+                    class="pointer-events-auto px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold shadow flex items-center space-x-1"
+                  >
+                    <i data-lucide="rotate-cw" class="w-3 h-3"></i>
+                    <span>再読み込み</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 3. 自動再生ブロック回復オーバーレイ (サムネイル背景 + 全体タップ可能ボタン) -->
+              <div
+                x-show="selectedVideo && !playbackError && playerLoadState === 'autoplay_blocked'"
+                class="absolute inset-0 z-10 flex flex-col items-center justify-center p-6 text-center overflow-hidden"
+              >
+                <template
+                  x-if="selectedVideo?.thumbnailUrl && !thumbnailLoadFailed"
+                >
+                  <div class="absolute inset-0">
+                    <img
+                      :src="selectedVideo.thumbnailUrl"
+                      @error="thumbnailLoadFailed = true"
+                      alt=""
+                      class="w-full h-full object-cover scale-105 blur-md opacity-45"
+                    />
+                    <div class="absolute inset-0 bg-slate-950/75"></div>
+                  </div>
+                </template>
+                <template
+                  x-if="!selectedVideo?.thumbnailUrl || thumbnailLoadFailed"
+                >
+                  <div
+                    class="absolute inset-0 bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950/50"
+                  ></div>
+                </template>
+
+                <div class="relative z-10 space-y-3 max-w-sm">
+                  <button
+                    @click="resumeAutoplayBlocked()"
+                    aria-label="動画を再生する"
+                    class="mx-auto px-6 py-4 rounded-2xl bg-indigo-600/95 hover:bg-indigo-500 text-white shadow-2xl shadow-indigo-500/40 flex flex-col items-center justify-center space-y-2 transition-transform hover:scale-105 active:scale-95"
+                  >
+                    <span
+                      class="w-12 h-12 rounded-full bg-white/15 flex items-center justify-center"
+                    >
+                      <i
+                        data-lucide="play"
+                        class="w-6 h-6 fill-current ml-0.5"
+                      ></i>
+                    </span>
+                    <span class="text-sm font-bold">再生する</span>
+                  </button>
+                  <p class="text-xs text-slate-300">
+                    自動再生が制限されているため待機しています。タップして再生してください。
+                  </p>
+                </div>
+              </div>
+
+              <!-- 4. 一般再生エラーオーバーレイ (初心者向け平易表現 + 診断コード) -->
+              <div
+                x-show="playbackError && playbackError.isGenericError"
+                class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20"
+              >
+                <div
+                  class="bg-slate-900 border border-red-500/70 rounded-2xl p-5 max-w-md shadow-2xl space-y-3.5"
+                >
+                  <div
+                    class="w-11 h-11 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-lg"
+                  >
+                    ⚠️
+                  </div>
+                  <div class="space-y-1">
+                    <h3 class="text-base font-bold text-white">
+                      動画を再生できませんでした
+                    </h3>
+                    <p
+                      class="text-xs text-red-200 leading-relaxed"
+                      x-text="playbackError?.message"
+                    ></p>
+                  </div>
+                  <div
+                    class="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-[11px] font-mono text-slate-400"
+                    x-text="playbackError?.diagnosticCode"
+                  ></div>
+                  <div class="pt-1 flex justify-center space-x-3">
+                    <button
+                      @click="closePlayer()"
+                      class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-xs border border-slate-700"
+                    >
+                      プレイヤーを閉じる
+                    </button>
+                    <button
+                      @click="retryPlayback()"
+                      class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow flex items-center space-x-1.5"
+                    >
+                      <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i>
+                      <span>再読み込み</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 5. 既存 404 エラーオーバーレイ整合 (登録パス必須表示) -->
+              <div
+                x-show="playbackError && playbackError.isNotFound"
+                class="absolute inset-0 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20"
+              >
+                <div
+                  class="bg-slate-900 border border-red-500/80 rounded-2xl p-5 max-w-lg shadow-2xl space-y-3.5"
+                >
+                  <div
+                    class="w-11 h-11 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-lg"
+                  >
+                    ⚠️
+                  </div>
+                  <div class="space-y-1">
+                    <h3 class="text-base font-bold text-white">
+                      動画ファイルが見つかりません (HTTP 404)
+                    </h3>
+                    <p class="text-xs text-red-300 leading-relaxed">
+                      指定されたパスに物理ファイルが存在しません。移動・削除された可能性があります。
+                    </p>
+                  </div>
+                  <div
+                    class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-left text-[11px] font-mono break-all"
+                  >
+                    <span class="text-slate-400">登録パス: </span>
+                    <span
+                      class="text-slate-200"
+                      x-text="playbackError?.filePath"
+                    ></span>
+                  </div>
+                  <div class="pt-1 flex justify-center space-x-3">
+                    <button
+                      @click="closePlayer()"
+                      class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-xs border border-slate-700"
+                    >
+                      プレイヤーを閉じる
+                    </button>
+                    <button
+                      @click="closePlayer()"
+                      class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow"
+                    >
+                      🔄 今すぐスキャン同期を実行
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6. 既存 422 (FILE_NAME_TOO_LONG) エラーオーバーレイ整合 -->
+              <div
+                x-show="playbackError && playbackError.isLongFilename"
+                class="absolute inset-0 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20"
+              >
+                <div
+                  class="bg-slate-900 border border-red-500/80 rounded-2xl p-5 max-w-lg shadow-2xl space-y-3.5"
+                >
+                  <div
+                    class="w-11 h-11 bg-red-950 border border-red-700 rounded-full flex items-center justify-center mx-auto text-red-400 text-lg"
+                  >
+                    ⚠️
+                  </div>
+                  <div class="space-y-1">
+                    <h3 class="text-base font-bold text-white">
+                      動画を再生できません
+                    </h3>
+                    <p
+                      class="text-xs text-red-300 font-semibold leading-relaxed"
+                    >
+                      ファイル名が Linux (Docker/WSL) の 255 バイト制限
+                      (NAME_MAX) を超過しています。
+                    </p>
+                  </div>
+                  <div
+                    class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-left text-[11px] font-mono break-all"
+                  >
+                    <div class="text-slate-400">
+                      ファイルパス:
+                      <span
+                        class="text-slate-200"
+                        x-text="playbackError?.filePath"
+                      ></span>
+                    </div>
+                    <div class="text-red-400 mt-1">
+                      UTF-8バイト数:
+                      <strong
+                        x-text="`${playbackError?.bytes || 268} バイト`"
+                      ></strong>
+                      / 上限 255 バイト
+                    </div>
+                  </div>
+                  <div class="pt-1 flex justify-center space-x-3">
+                    <button
+                      @click="closePlayer()"
+                      class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-xs border border-slate-700"
+                    >
+                      プレイヤーを閉じる
+                    </button>
+                    <button
+                      @click="toast = { show: true, type: 'success', message: 'ファイルパスをコピーしました！', detail: playbackError?.filePath }"
+                      class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-xs font-semibold shadow"
+                    >
+                      📋 ファイルパスをコピー
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 連続視聴コントロールバー -->
+            <div
+              class="border-t flex items-center justify-between shrink-0 z-30"
+              :class="viewport === 'mobile' ? 'p-3 bg-slate-950/95 border-slate-850' : 'p-4 bg-slate-900 border-slate-800'"
+            >
+              <div class="flex items-center space-x-2">
+                <button
+                  @click="playPrev()"
+                  :disabled="!hasPrev"
+                  class="px-3.5 py-1.5 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center space-x-1 disabled:opacity-30 active:scale-95 transition-all"
+                >
+                  <i data-lucide="skip-back" class="w-4 h-4"></i>
+                  <span>前の動画</span>
+                </button>
+                <button
+                  @click="playNext()"
+                  :disabled="!hasNext"
+                  class="px-3.5 py-1.5 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center space-x-1 disabled:opacity-30 active:scale-95 transition-all"
+                >
+                  <span>次の動画</span>
+                  <i data-lucide="skip-forward" class="w-4 h-4"></i>
+                </button>
+              </div>
+              <div
+                class="text-[11px] text-slate-400 font-mono"
+                x-text="`${currentIndex + 1} / ${videos.length} 件`"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      function makeSvgThumb(title, bg1, bg2) {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="520" cy="90" r="110" fill="rgba(255,255,255,0.08)"/><text x="36" y="310" fill="rgba(255,255,255,0.85)" font-family="sans-serif" font-size="24" font-weight="bold">${title}</text></svg>`;
+        return "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg);
+      }
+
+      function mockupApp() {
+        return {
+          viewport: "desktop",
+          listStyle: "grid",
+          analyticsOpen: false,
+          isZeroState: false,
+          preset: "loading_thumb",
+          selectedVideo: null,
+          playerLoadState: "idle",
+          isSlowLoading: false,
+          thumbnailLoadFailed: false,
+          playbackError: null,
+          toast: { show: false, type: "error", message: "", detail: "" },
+          _demoTimers: [],
+          videos: [
+            {
+              id: "v1",
+              fileName: "2026_伊豆ツーリング_海岸線4K.mp4",
+              filePath: "/videos/2026_伊豆ツーリング_海岸線4K.mp4",
+              durationText: "04:12",
+              sizeText: "428 MB",
+              accessCount: 3,
+              thumbnailUrl: makeSvgThumb("IZU COASTLINE", "#312e81", "#0f172a"),
+              thumbBroken: false,
+            },
+            {
+              id: "v2",
+              fileName: "未生成サムネイル_アーカイブ映像_002.mp4",
+              filePath: "/videos/未生成サムネイル_アーカイブ映像_002.mp4",
+              durationText: "12:05",
+              sizeText: "1.12 GB",
+              accessCount: 1,
+              thumbnailUrl: null,
+              thumbBroken: false,
+            },
+            {
+              id: "v3",
+              fileName: "北海道キャンプ_焚き火タイムラプス.mp4",
+              filePath: "/videos/北海道キャンプ_焚き火タイムラプス.mp4",
+              durationText: "08:40",
+              sizeText: "680 MB",
+              accessCount: 7,
+              thumbnailUrl: makeSvgThumb("CAMPFIRE", "#7c2d12", "#1e1b4b"),
+              thumbBroken: false,
+            },
+          ],
+          init() {
+            this.$nextTick(() => {
+              if (typeof lucide !== "undefined") lucide.createIcons();
+            });
+            this.applyPreset("loading_thumb");
+          },
+          clearDemoTimers() {
+            this._demoTimers.forEach((t) => clearTimeout(t));
+            this._demoTimers = [];
+          },
+          toggleZeroState() {
+            this.closePlayer();
+            this.isZeroState = !this.isZeroState;
+            this.$nextTick(() => {
+              if (typeof lucide !== "undefined") lucide.createIcons();
+            });
+          },
+          playVideo(video) {
+            this.clearDemoTimers();
+            video.accessCount += 1;
+            this.selectedVideo = video;
+            this.playbackError = null;
+            this.toast.show = false;
+            this.thumbnailLoadFailed = !!video.thumbBroken;
+            this.isSlowLoading = false;
+            this.playerLoadState = "loading";
+            this.preset =
+              video.thumbnailUrl && !video.thumbBroken
+                ? "loading_thumb"
+                : "loading_nothumb";
+            this._demoTimers.push(
+              setTimeout(() => {
+                if (this.selectedVideo?.id === video.id) {
+                  this.isSlowLoading = true;
+                  this.preset = "slow_loading";
+                }
+              }, 1600),
+            );
+          },
+          retryPlayback() {
+            if (!this.selectedVideo) return;
+            this.clearDemoTimers();
+            this.playbackError = null;
+            this.toast.show = false;
+            this.isSlowLoading = false;
+            this.playerLoadState = "loading";
+            this.preset =
+              this.selectedVideo.thumbnailUrl && !this.thumbnailLoadFailed
+                ? "loading_thumb"
+                : "loading_nothumb";
+            this._demoTimers.push(
+              setTimeout(() => {
+                this.playerLoadState = "playing";
+                this.preset = "playing";
+              }, 1000),
+            );
+          },
+          resumeAutoplayBlocked() {
+            this.playerLoadState = "playing";
+            this.preset = "playing";
+          },
+          closePlayer() {
+            this.clearDemoTimers();
+            this.selectedVideo = null;
+            this.playbackError = null;
+            this.isSlowLoading = false;
+            this.thumbnailLoadFailed = false;
+            this.toast.show = false;
+            this.playerLoadState = "idle";
+          },
+          get currentIndex() {
+            if (!this.selectedVideo) return -1;
+            return this.videos.findIndex((v) => v.id === this.selectedVideo.id);
+          },
+          get hasPrev() {
+            return this.currentIndex > 0;
+          },
+          get hasNext() {
+            return (
+              this.currentIndex >= 0 &&
+              this.currentIndex < this.videos.length - 1
+            );
+          },
+          playPrev() {
+            if (this.hasPrev)
+              this.playVideo(this.videos[this.currentIndex - 1]);
+          },
+          playNext() {
+            if (this.hasNext)
+              this.playVideo(this.videos[this.currentIndex + 1]);
+          },
+          applyPreset(name) {
+            this.clearDemoTimers();
+            this.preset = name;
+            this.isZeroState = false;
+            this.analyticsOpen = false;
+            this.playbackError = null;
+            this.toast.show = false;
+            this.isSlowLoading = false;
+            this.thumbnailLoadFailed = false;
+            if (name === "loading_nothumb") {
+              this.selectedVideo = this.videos[1];
+              this.playerLoadState = "loading";
+            } else if (name === "loading_thumb") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "loading";
+            } else if (name === "slow_loading") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "loading";
+              this.isSlowLoading = true;
+            } else if (name === "playing") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "playing";
+            } else if (name === "buffering") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "buffering";
+            } else if (name === "buffering_slow") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "buffering";
+              this.isSlowLoading = true;
+            } else if (name === "autoplay_blocked") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "autoplay_blocked";
+            } else if (name === "checking_error") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "checking_error";
+            } else if (name === "generic_error") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "error";
+              this.playbackError = {
+                isGenericError: true,
+                message:
+                  "サーバーまたは通信が不安定なため再生できませんでした。再読み込みするか、改善しない場合はしばらく時間をおいてお試しください。",
+                diagnosticCode: "診断コード: HTTP 500 • ID: v1",
+              };
+              this.toast = {
+                show: true,
+                type: "error",
+                message: "⚠️ 動画の再生中にエラーが発生しました。",
+                detail: this.videos[0].filePath,
+              };
+            } else if (name === "not_found_404") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "error";
+              this.playbackError = {
+                isNotFound: true,
+                filePath: this.videos[0].filePath,
+              };
+              this.toast = {
+                show: true,
+                type: "error",
+                message:
+                  "⚠️ 動画ファイルが見つかりません。移動または削除された可能性があります。",
+                detail: this.videos[0].filePath,
+              };
+            } else if (name === "too_long_422") {
+              this.selectedVideo = this.videos[0];
+              this.playerLoadState = "error";
+              this.playbackError = {
+                isLongFilename: true,
+                filePath:
+                  "/videos/とても長いファイル名_Linux255バイト制限超過テスト用ファイル名_2026.mp4",
+                bytes: 268,
+              };
+              this.toast = {
+                show: true,
+                type: "error",
+                message:
+                  "⚠️ Linux 255バイト制限超過のため再生できません。ファイル名を短縮してください。",
+                detail: this.playbackError.filePath,
+              };
+            }
+            this.$nextTick(() => {
+              if (typeof lucide !== "undefined") lucide.createIcons();
+            });
+          },
+          runDemoSequence() {
+            this.applyPreset("loading_thumb");
+            this._demoTimers.push(
+              setTimeout(() => {
+                this.isSlowLoading = true;
+                this.preset = "slow_loading";
+              }, 1400),
+            );
+            this._demoTimers.push(
+              setTimeout(() => {
+                this.isSlowLoading = false;
+                this.playerLoadState = "playing";
+                this.preset = "playing";
+              }, 3000),
+            );
+          },
+        };
+      }
+    </script>
+  </body>
+</html>
