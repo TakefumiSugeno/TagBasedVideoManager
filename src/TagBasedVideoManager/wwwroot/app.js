@@ -1,11 +1,11 @@
 /**
  * タイムアウト中断機能付き fetch ヘルパー (デフォルト 10 秒)
  * @param {string} url
- * @param {RequestInit & { timeout?: number }} [options]
- * @returns {Promise<Response>}
+ * @param {RequestInit & { timeout?: number, readBody?: "text" | "error-text" | null }} [options]
+ * @returns {Promise<Response | { response: Response, bodyText: string }>}
  */
 async function fetchWithTimeout(url, options = {}) {
-  const { timeout = 10000, ...fetchOptions } = options;
+  const { timeout = 10000, readBody = null, ...fetchOptions } = options;
   const controller =
     typeof AbortController !== "undefined" ? new AbortController() : null;
   const signal = controller ? controller.signal : undefined;
@@ -32,6 +32,14 @@ async function fetchWithTimeout(url, options = {}) {
     const fetchFn =
       typeof window !== "undefined" && window.fetch ? window.fetch : fetch;
     const response = await fetchFn(url, { ...fetchOptions, signal });
+    if (readBody === "text" || (readBody === "error-text" && !response.ok)) {
+      const bodyText =
+        typeof response.text === "function" ? await response.text() : "";
+      return { response, bodyText };
+    }
+    if (readBody === "error-text") {
+      return { response, bodyText: "" };
+    }
     return response;
   } catch (err) {
     if (err && err.name === "AbortError") {
@@ -99,6 +107,30 @@ function videoManager() {
     playbackSeq: 0,
 
     activePlaybackId: null,
+
+    playerLoadState: "idle", // "idle" | "loading" | "playing" | "buffering" | "autoplay_blocked" | "checking_error" | "error"
+
+    isSlowLoading: false,
+
+    slowLoadTimerId: null,
+
+    playerRetryCount: 0,
+
+    slowLoadThresholdMs: 5000,
+
+    thumbnailLoadFailed: false,
+
+    resumeTimeSeconds: 0,
+
+    hasStartedPlayback: false,
+
+    errorCheckAbortController: null,
+
+    _videoElementCleanup: null,
+
+    _visibilityChangeHandler: null,
+
+    _playbackStartedAt: 0,
 
     playerHistoryState: "idle", // "idle" | "open" | "closing_back"
 
@@ -1254,10 +1286,571 @@ function videoManager() {
       }, 500);
     },
 
+    /// <video id="mainPlayer"> 要素を安全に取得する
+    getMainPlayer() {
+      return typeof document !== "undefined"
+        ? document.getElementById("mainPlayer")
+        : null;
+    },
+
+    /// 指定された playbackId が現在のアクティブな再生セッションと一致するか判定する
+    isActivePlayback(playbackId) {
+      return (
+        this.selectedVideo !== null &&
+        playbackId !== null &&
+        playbackId !== undefined &&
+        this.activePlaybackId === playbackId
+      );
+    },
+
+    /// 背景サムネイル取得失敗時に現在の動画 ID と一致する場合のみフォールバックへ切り替える
+    handleThumbnailError(videoId) {
+      if (this.selectedVideo?.id === videoId) {
+        this.thumbnailLoadFailed = true;
+      }
+    },
+
+    /// 構造化診断ログ（[playerLoad]）を出力する
+    logPlayerLoad(level, eventName, detail = {}) {
+      if (typeof console === "undefined") return;
+      const player = this.getMainPlayer();
+
+      let bufferedEnd = null;
+      try {
+        if (player && player.buffered && player.buffered.length > 0) {
+          bufferedEnd = player.buffered.end(player.buffered.length - 1);
+        }
+      } catch (_) {
+        // 無限再帰防止のため logPlayerLoad は呼ばない
+        bufferedEnd = null;
+      }
+
+      const elapsedMs =
+        this._playbackStartedAt > 0
+          ? Math.max(0, Math.round(Date.now() - this._playbackStartedAt))
+          : 0;
+
+      const payload = {
+        videoId: this.selectedVideo ? this.selectedVideo.id : null,
+        playbackId: this.activePlaybackId ?? null,
+        fromState: this.playerLoadState,
+        toState: this.playerLoadState,
+        triggerEvent: eventName,
+        elapsedMs,
+        readyState: player ? player.readyState : null,
+        networkState: player ? player.networkState : null,
+        paused: player ? player.paused : null,
+        currentTime: player ? player.currentTime : null,
+        duration:
+          player && Number.isFinite(player.duration) ? player.duration : null,
+        bufferedEnd,
+        mediaErrorCode: player?.error ? player.error.code : null,
+        mediaErrorMessage: player?.error ? player.error.message || null : null,
+        httpStatus: null,
+        fetchErrorName: null,
+        retryCount: this.playerRetryCount,
+        ...detail,
+      };
+
+      const logFn =
+        typeof console[level] === "function" ? console[level] : console.log;
+      logFn.call(console, `[playerLoad] ${eventName}`, payload);
+    },
+
+    /// playerLoadState を遷移させつつ構造化診断ログを出力する
+    transitionPlayerState(nextState, eventName, level = "debug", extra = {}) {
+      const prevState = this.playerLoadState;
+      if (nextState !== "loading" && nextState !== "buffering") {
+        this.clearSlowLoadTimer();
+        this.isSlowLoading = false;
+      }
+      this.playerLoadState = nextState;
+      this.logPlayerLoad(level, eventName, {
+        fromState: prevState,
+        toState: nextState,
+        ...extra,
+      });
+      return prevState;
+    },
+
+    /// 進行中のエラー調査通信を外部キャンセルする
+    abortErrorCheck() {
+      if (this.errorCheckAbortController) {
+        try {
+          this.errorCheckAbortController.abort();
+        } catch (err) {
+          this.logPlayerLoad("warn", "AbortErrorCheckFailed", {
+            fetchErrorName: err?.name || "Error",
+          });
+        } finally {
+          this.errorCheckAbortController = null;
+        }
+      }
+    },
+
+    /// 遅延監視タイマーおよび visibilitychange リスナーを確実に解除する
+    clearSlowLoadTimer() {
+      if (this.slowLoadTimerId !== null) {
+        clearTimeout(this.slowLoadTimerId);
+        this.slowLoadTimerId = null;
+      }
+      if (typeof document !== "undefined" && this._visibilityChangeHandler) {
+        document.removeEventListener(
+          "visibilitychange",
+          this._visibilityChangeHandler,
+        );
+        this._visibilityChangeHandler = null;
+      }
+    },
+
+    /// 遅延閾値到達時・タブ復帰時の状態評価と自己修復補正を行う
+    evaluateSlowLoad(playbackId) {
+      if (!this.isActivePlayback(playbackId) || this.playbackError) {
+        return;
+      }
+      if (
+        this.playerLoadState !== "loading" &&
+        this.playerLoadState !== "buffering"
+      ) {
+        return;
+      }
+
+      if (typeof document !== "undefined" && document.hidden === true) {
+        if (!this._visibilityChangeHandler) {
+          const handler = () => {
+            if (typeof document !== "undefined" && document.hidden === true) {
+              return;
+            }
+            if (
+              typeof document !== "undefined" &&
+              this._visibilityChangeHandler === handler
+            ) {
+              document.removeEventListener("visibilitychange", handler);
+              this._visibilityChangeHandler = null;
+            }
+            this.evaluateSlowLoad(playbackId);
+          };
+          this._visibilityChangeHandler = handler;
+          document.addEventListener("visibilitychange", handler);
+        }
+        this.logPlayerLoad("debug", "SlowLoadDeferredWhileHidden");
+        return;
+      }
+
+      const player = this.getMainPlayer();
+
+      // 自己修復補正: 再生進行中にもかかわらず loading / buffering に残留している場合
+      if (player && player.readyState >= 3 && !player.paused) {
+        this.hasStartedPlayback = true;
+        this.resumeTimeSeconds = 0;
+        this.transitionPlayerState("playing", "SelfRecoveredToPlaying", "info");
+        return;
+      }
+
+      // ロード完了済みだが自動再生されず停止している場合は手動再生導線へ遷移
+      if (
+        this.playerLoadState === "loading" &&
+        player &&
+        player.readyState >= 3 &&
+        player.paused
+      ) {
+        this.transitionPlayerState(
+          "autoplay_blocked",
+          "StalledAtReadyStateAutoplayBlocked",
+          "warn",
+        );
+        return;
+      }
+
+      this.isSlowLoading = true;
+      this.logPlayerLoad("warn", "SlowLoadingThresholdReached");
+    },
+
+    /// 指定 playbackId に対する 5 秒遅延監視タイマーを開始する
+    startSlowLoadTimer(playbackId) {
+      this.clearSlowLoadTimer();
+      const threshold =
+        Number.isFinite(this.slowLoadThresholdMs) &&
+        this.slowLoadThresholdMs >= 0
+          ? this.slowLoadThresholdMs
+          : 5000;
+
+      this.slowLoadTimerId = setTimeout(() => {
+        this.slowLoadTimerId = null;
+        this.evaluateSlowLoad(playbackId);
+      }, threshold);
+    },
+
+    /// 前世代の <video> イベントリスナーを確実に解除する
+    cleanupVideoElementListeners() {
+      if (typeof this._videoElementCleanup === "function") {
+        try {
+          this._videoElementCleanup();
+        } catch (err) {
+          this.logPlayerLoad("warn", "CleanupVideoListenersError", {
+            fetchErrorName: err?.name || "Error",
+          });
+        } finally {
+          this._videoElementCleanup = null;
+        }
+      }
+    },
+
+    /// 再生位置を復元する（視聴途中リトライ時のみ）
+    tryRestorePlaybackPosition(player) {
+      if (this.resumeTimeSeconds <= 0) return;
+      const targetTime = this.resumeTimeSeconds;
+
+      if (Number.isFinite(player.duration) && targetTime >= player.duration) {
+        this.resumeTimeSeconds = 0;
+        this.logPlayerLoad("debug", "ResumePositionOutOfRange", {
+          currentTime: targetTime,
+        });
+        return;
+      }
+      if (!Number.isFinite(player.duration)) return;
+
+      try {
+        player.currentTime = targetTime;
+        this.resumeTimeSeconds = 0;
+        this.logPlayerLoad("debug", "ResumedPlaybackPosition", {
+          currentTime: targetTime,
+        });
+      } catch (err) {
+        this.logPlayerLoad("debug", "ResumePositionFailed", {
+          currentTime: targetTime,
+          fetchErrorName: err?.name || "Error",
+          mediaErrorMessage: err?.message || null,
+        });
+      }
+    },
+
+    /// <video> 要素へ新世代 playbackId をクロージャ束縛したリスナー群を登録する
+    attachVideoElementListeners(player, playbackId) {
+      this.cleanupVideoElementListeners();
+
+      const guard = (fn) => (event) => {
+        if (!this.isActivePlayback(playbackId) || this.playbackError) return;
+        fn(event);
+      };
+
+      const transitionToBuffering = (triggerName) => {
+        if (
+          this.playerLoadState !== "playing" &&
+          this.playerLoadState !== "buffering"
+        ) {
+          return;
+        }
+        this.transitionPlayerState("buffering", triggerName);
+        if (this.slowLoadTimerId === null && !this._visibilityChangeHandler) {
+          this.startSlowLoadTimer(playbackId);
+        }
+      };
+
+      const bindings = [
+        [
+          "loadstart",
+          guard(() => {
+            if (this.playerLoadState === "idle") {
+              this.playerLoadState = "loading";
+            }
+          }),
+        ],
+        [
+          "loadedmetadata",
+          guard(() => {
+            this.tryRestorePlaybackPosition(player);
+          }),
+        ],
+        [
+          "playing",
+          guard(() => {
+            const isInitialOrBuffering =
+              this.playerLoadState === "loading" ||
+              this.playerLoadState === "buffering" ||
+              this.playerLoadState === "autoplay_blocked";
+            const isFirstPlayingAfterCanPlay =
+              this.playerLoadState === "playing" && !this.hasStartedPlayback;
+            if (!isInitialOrBuffering && !isFirstPlayingAfterCanPlay) {
+              return;
+            }
+            this.hasStartedPlayback = true;
+            this.resumeTimeSeconds = 0;
+            this.transitionPlayerState("playing", "playing");
+          }),
+        ],
+        [
+          "canplay",
+          guard(() => {
+            this.tryRestorePlaybackPosition(player);
+
+            if (this.playerLoadState === "buffering") {
+              if (player.paused === true || player.readyState >= 3) {
+                this.transitionPlayerState(
+                  "playing",
+                  "canplay_buffering_resolved",
+                );
+              }
+            } else if (this.playerLoadState === "loading") {
+              if (!player.paused && player.readyState >= 3) {
+                this.transitionPlayerState(
+                  "playing",
+                  "canplay_loading_resolved",
+                );
+              }
+            }
+          }),
+        ],
+        ["waiting", guard(() => transitionToBuffering("waiting"))],
+        ["seeking", guard(() => transitionToBuffering("seeking"))],
+        [
+          "seeked",
+          guard(() => {
+            if (this.playerLoadState === "buffering") {
+              this.transitionPlayerState("playing", "seeked");
+            }
+          }),
+        ],
+        [
+          "stalled",
+          guard(() => {
+            if (
+              this.playerLoadState !== "playing" &&
+              this.playerLoadState !== "buffering"
+            ) {
+              return;
+            }
+            if (!player.paused && player.readyState < 3) {
+              transitionToBuffering("stalled");
+            } else {
+              this.logPlayerLoad("debug", "IgnoredHarmlessStalled");
+            }
+          }),
+        ],
+        ["error", guard((event) => this.handleVideoError(event, playbackId))],
+      ];
+
+      bindings.forEach(([ev, fn]) => player.addEventListener(ev, fn));
+      this._videoElementCleanup = () => {
+        bindings.forEach(([ev, fn]) => player.removeEventListener(ev, fn));
+      };
+    },
+
+    /// 一般エラー状態・トースト通知・[playerLoad] ログを一括設定する
+    setGenericPlaybackError({
+      isUnrecoverableMedia = false,
+      message = "サーバーまたは通信が不安定なため再生できませんでした。再読み込みするか、改善しない場合はしばらく時間をおいてお試しください。",
+      diagnosticCode,
+      triggerEvent,
+      httpStatus = null,
+      fetchErrorName = null,
+      toastMessage = "⚠️ 動画の再生中にエラーが発生しました。",
+    }) {
+      this.playbackError = {
+        isGenericError: true,
+        isUnrecoverableMedia,
+        message,
+        diagnosticCode,
+        filePath: this.selectedVideo ? this.selectedVideo.filePath : "",
+      };
+      this.showToast(toastMessage, "error");
+      this.transitionPlayerState("error", triggerEvent, "error", {
+        httpStatus,
+        fetchErrorName,
+      });
+    },
+
+    /// player.play() の実行および reject 分類処理を共通実行する
+    invokePlayWithHandling(player, playbackId) {
+      const handlePlayRejection = (err) => {
+        if (!this.isActivePlayback(playbackId)) return;
+        const errName = err?.name || "Error";
+
+        if (errName === "AbortError") {
+          this.logPlayerLoad("debug", "PlayAborted", {
+            fetchErrorName: errName,
+          });
+          return;
+        }
+
+        const canRejectFromCanPlay =
+          this.playerLoadState === "playing" && !this.hasStartedPlayback;
+        if (
+          (this.playerLoadState !== "loading" && !canRejectFromCanPlay) ||
+          this.playbackError ||
+          player.error
+        ) {
+          return;
+        }
+
+        if (errName === "NotAllowedError") {
+          this.transitionPlayerState(
+            "autoplay_blocked",
+            "AutoplayBlocked",
+            "warn",
+            { fetchErrorName: errName },
+          );
+          return;
+        }
+
+        if (errName === "NotSupportedError") {
+          this.setGenericPlaybackError({
+            isUnrecoverableMedia: true,
+            message:
+              "このブラウザで再生できない形式か、動画ファイルが破損している可能性があります。",
+            diagnosticCode: `診断コード: NotSupportedError • ID: ${this.selectedVideo?.id || "unknown"}`,
+            triggerEvent: "PlayNotSupportedError",
+            fetchErrorName: errName,
+            toastMessage: "⚠️ この動画形式は再生できませんでした。",
+          });
+          return;
+        }
+
+        this.transitionPlayerState(
+          "autoplay_blocked",
+          "PlayRejectedFallbackToManual",
+          "warn",
+          { fetchErrorName: errName },
+        );
+      };
+
+      try {
+        const playPromise = player.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(handlePlayRejection);
+        }
+      } catch (syncErr) {
+        handlePlayRejection(syncErr);
+      }
+    },
+
+    /// 再生試行セッションの状態初期化・playbackId 発行・loading 遷移・遅延タイマー開始を一括実行する
+    beginPlaybackAttempt(
+      eventName,
+      { resetSession = false, incrementRetry = false } = {},
+    ) {
+      this.abortErrorCheck();
+      this.clearSlowLoadTimer();
+      this.playbackError = null;
+      this.isSlowLoading = false;
+      this._playbackStartedAt = Date.now();
+
+      if (resetSession) {
+        this.playerRetryCount = 0;
+        this.thumbnailLoadFailed = false;
+        this.resumeTimeSeconds = 0;
+        this.hasStartedPlayback = false;
+      } else if (incrementRetry) {
+        this.playerRetryCount += 1;
+      }
+
+      const playbackId = ++this.playbackSeq;
+      this.activePlaybackId = playbackId;
+      this.transitionPlayerState("loading", eventName, "info");
+      this.startSlowLoadTimer(playbackId);
+      return playbackId;
+    },
+
+    /// 自動再生ブロック状態からの手動再生ボタン押下時に再生を再開する（アクセス数は再送しない）
+    resumeAutoplayBlocked() {
+      if (!this.selectedVideo || this.playerLoadState !== "autoplay_blocked") {
+        return;
+      }
+
+      const player = this.getMainPlayer();
+      if (!player || !player.getAttribute("src") || player.error) {
+        this.cleanupVideoElementListeners();
+        const playbackId = this.beginPlaybackAttempt("ResumeAutoplayBlocked");
+        this.mountPlayerAndStart(playbackId, {
+          resumeAt: this.resumeTimeSeconds,
+        });
+        return;
+      }
+
+      const playbackId = this.beginPlaybackAttempt("ResumeAutoplayBlocked");
+      this.attachVideoElementListeners(player, playbackId);
+      this.invokePlayWithHandling(player, playbackId);
+    },
+
+    /// <video id="mainPlayer"> を取得してリセット・リスナー登録・src 設定・play() 開始を行う
+    mountPlayerAndStart(playbackId, options = {}) {
+      if (typeof options?.resumeAt === "number" && options.resumeAt > 0) {
+        this.resumeTimeSeconds = options.resumeAt;
+      }
+
+      const startOnElement = (player) => {
+        if (!this.isActivePlayback(playbackId)) return;
+
+        this.cleanupVideoElementListeners();
+        player.pause();
+        player.removeAttribute("src");
+        player.load();
+
+        if (!this.isActivePlayback(playbackId)) return;
+
+        this.attachVideoElementListeners(player, playbackId);
+
+        const streamUrl = `/api/videos/${encodeURIComponent(this.selectedVideo.id)}/stream`;
+        player.setAttribute("src", streamUrl);
+        player.load();
+
+        this.invokePlayWithHandling(player, playbackId);
+      };
+
+      const resolveWithRetry = (attempt) => {
+        if (!this.isActivePlayback(playbackId)) return;
+        const player = this.getMainPlayer();
+        if (player) {
+          startOnElement(player);
+          return;
+        }
+        if (attempt < 3 && typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => resolveWithRetry(attempt + 1));
+          return;
+        }
+
+        this.setGenericPlaybackError({
+          isUnrecoverableMedia: false,
+          message:
+            "プレイヤーの初期化に失敗しました。再読み込みするか、一度閉じて開き直してください。",
+          diagnosticCode: `診断コード: PLAYER_MOUNT_FAILED • ID: ${this.selectedVideo?.id || "unknown"}`,
+          triggerEvent: "VideoElementNotFound",
+        });
+      };
+
+      this.$nextTick(() => {
+        resolveWithRetry(0);
+      });
+    },
+
+    /// 遅延時またはエラー時の手動再読み込みを実行する（アクセス回数は再送しない）
+    retryPlayback() {
+      if (!this.selectedVideo) return;
+      if (!this.isSlowLoading && !this.playbackError) return;
+
+      this.cleanupVideoElementListeners();
+
+      if (this.hasStartedPlayback) {
+        const currentPlayer = this.getMainPlayer();
+        if (currentPlayer && currentPlayer.currentTime > 0) {
+          this.resumeTimeSeconds = currentPlayer.currentTime;
+        }
+      } else {
+        this.resumeTimeSeconds = 0;
+      }
+
+      const playbackId = this.beginPlaybackAttempt("RetryPlayback", {
+        incrementRetry: true,
+      });
+      this.mountPlayerAndStart(playbackId, {
+        resumeAt: this.resumeTimeSeconds,
+      });
+    },
+
     playVideo(video) {
       if (!video || typeof video !== "object" || !video.id) return;
 
-      this.playbackError = null;
+      this.cleanupVideoElementListeners();
 
       video.accessCount = (video.accessCount || 0) + 1;
 
@@ -1270,13 +1863,17 @@ function videoManager() {
       );
 
       this.selectedVideo = video;
-      this.activePlaybackId = ++this.playbackSeq;
+      const playbackId = this.beginPlaybackAttempt("PlayVideoStart", {
+        resetSession: true,
+      });
 
       if (this.playerHistoryState === "idle") {
         this.pushPlayerHistoryState();
       } else if (this.playerHistoryState === "closing_back") {
         this.reopenPendingAfterBack = true;
       }
+
+      this.mountPlayerAndStart(playbackId, { resumeAt: 0 });
 
       this.$nextTick(() => {
         this.refreshIcons();
@@ -1285,11 +1882,17 @@ function videoManager() {
 
     /// 動画要素を安全に停止・解放しプレイヤー状態をリセットする
     closeVideoInternal() {
+      this.abortErrorCheck();
+      this.clearSlowLoadTimer();
+      this.cleanupVideoElementListeners();
+
+      const prevState = this.playerLoadState;
+      const closedVideoId = this.selectedVideo ? this.selectedVideo.id : null;
+      const closedPlaybackId = this.activePlaybackId ?? null;
+      this.activePlaybackId = null;
+
       try {
-        const player =
-          typeof document !== "undefined"
-            ? document.getElementById("mainPlayer")
-            : null;
+        const player = this.getMainPlayer();
 
         if (player) {
           player.pause();
@@ -1301,7 +1904,19 @@ function videoManager() {
       } finally {
         this.selectedVideo = null;
         this.playbackError = null;
-        this.activePlaybackId = null;
+        this.playerLoadState = "idle";
+        this.isSlowLoading = false;
+        this.playerRetryCount = 0;
+        this.resumeTimeSeconds = 0;
+        this.hasStartedPlayback = false;
+        this.thumbnailLoadFailed = false;
+        this._playbackStartedAt = 0;
+        this.logPlayerLoad("debug", "CloseVideoInternal", {
+          videoId: closedVideoId,
+          playbackId: closedPlaybackId,
+          fromState: prevState,
+          toState: "idle",
+        });
       }
     },
 
@@ -1385,29 +2000,53 @@ function videoManager() {
       }
     },
 
-    async handleVideoError(event) {
-      if (!this.selectedVideo) return;
-      if (this.playbackError) return; // 多重発火抑止ガード
-      if (!event || !event.target || !event.target.src) return;
+    async handleVideoError(event, playbackId = this.activePlaybackId) {
+      if (!this.isActivePlayback(playbackId)) return;
+      if (this.playbackError || this.playerLoadState === "checking_error")
+        return; // 多重発火抑止ガード
+      const player = event?.target || this.getMainPlayer();
+      if (!player || (!player.getAttribute("src") && !player.src)) return;
 
       const targetVideoId = this.selectedVideo.id;
-      const targetPlaybackId = this.activePlaybackId;
-      const isStale = () =>
-        !this.selectedVideo ||
-        this.selectedVideo.id !== targetVideoId ||
-        this.activePlaybackId !== targetPlaybackId;
+      if (this.hasStartedPlayback && player.currentTime > 0) {
+        this.resumeTimeSeconds = player.currentTime;
+      }
+
+      this.transitionPlayerState(
+        "checking_error",
+        "VideoElementErrorDetected",
+        "warn",
+      );
+
+      this.abortErrorCheck();
+      const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      this.errorCheckAbortController = controller;
 
       try {
-        const streamUrl = `/api/videos/${targetVideoId}/stream`;
-        const res = await fetchWithTimeout(streamUrl, {
+        const streamUrl = `/api/videos/${encodeURIComponent(targetVideoId)}/stream`;
+        // !res.ok 時にボディを読み切るのは、5xx ボディ送信途中ハングを単一 5 秒タイムアウトで TIMEOUT 検知する設計意図
+        const { response: res, bodyText } = await fetchWithTimeout(streamUrl, {
           headers: { Range: "bytes=0-0" },
           timeout: 5000,
+          readBody: "error-text",
+          signal: controller ? controller.signal : undefined,
         });
-        if (isStale()) return;
+        if (!this.isActivePlayback(playbackId) || this.playbackError) return;
 
         if (res.status === 404 || res.status === 422) {
-          const data = await res.json().catch(() => null);
-          if (isStale()) return;
+          let data = null;
+          if (bodyText) {
+            try {
+              data = JSON.parse(bodyText);
+            } catch (parseErr) {
+              this.logPlayerLoad("warn", "ErrorResponseJsonParseFailed", {
+                httpStatus: res.status,
+                fetchErrorName: parseErr?.name || "SyntaxError",
+                mediaErrorMessage: parseErr?.message || null,
+              });
+            }
+          }
 
           const filePath =
             (data && data.filePath) || this.selectedVideo.filePath;
@@ -1424,6 +2063,9 @@ function videoManager() {
               "error",
               filePath,
             );
+            this.transitionPlayerState("error", "StreamNotFound404", "error", {
+              httpStatus: 404,
+            });
             return;
           }
 
@@ -1446,17 +2088,108 @@ function videoManager() {
               "error",
               filePath,
             );
+            this.transitionPlayerState(
+              "error",
+              "StreamFileNameTooLong422",
+              "error",
+              { httpStatus: 422 },
+            );
             return;
           }
         }
 
         if (!res.ok) {
-          this.showToast("⚠️ 動画の再生中にエラーが発生しました。", "error");
+          this.setGenericPlaybackError({
+            diagnosticCode: `診断コード: HTTP ${res.status} • ID: ${targetVideoId}`,
+            triggerEvent: "StreamUnexpectedError",
+            httpStatus: res.status,
+          });
+          return;
         }
+
+        // HTTP 200/206 調査応答時のストリームボディを非ブロッキングでキャンセルし、接続・バッファ残留を防止する
+        const logCancelSkipped = (cancelErr) => {
+          this.logPlayerLoad("debug", "StreamBodyCancelSkipped", {
+            videoId: targetVideoId,
+            playbackId,
+            fetchErrorName: cancelErr?.name || "Error",
+            mediaErrorMessage: cancelErr?.message || "",
+          });
+        };
+        try {
+          Promise.resolve(res.body?.cancel?.()).catch(logCancelSkipped);
+        } catch (cancelErr) {
+          logCancelSkipped(cancelErr);
+        }
+        if (!this.isActivePlayback(playbackId) || this.playbackError) return;
+
+        const mediaCode = player?.error?.code ?? 0;
+        const mediaErrorMap = {
+          1: {
+            label: "MEDIA_ERR_ABORTED",
+            unrecoverable: false,
+            trigger: "StreamMediaAbortedError",
+          },
+          2: {
+            label: "MEDIA_ERR_NETWORK",
+            unrecoverable: false,
+            trigger: "StreamMediaNetworkError",
+          },
+          3: {
+            label: "MEDIA_ERR_DECODE",
+            unrecoverable: true,
+            trigger: "StreamMediaDecodeError",
+          },
+          4: {
+            label: "MEDIA_ERR_SRC_NOT_SUPPORTED",
+            unrecoverable: true,
+            trigger: "StreamMediaDecodeError",
+          },
+        };
+        const mediaInfo = mediaErrorMap[mediaCode] || {
+          label: "MEDIA_ERR_UNKNOWN",
+          unrecoverable: false,
+          trigger: "StreamMediaUnknownError",
+        };
+        this.setGenericPlaybackError({
+          isUnrecoverableMedia: mediaInfo.unrecoverable,
+          ...(mediaInfo.unrecoverable
+            ? {
+                message:
+                  "このブラウザで再生できない形式か、動画ファイルが破損している可能性があります。",
+              }
+            : {}),
+          diagnosticCode: `診断コード: ${mediaInfo.label} • ID: ${targetVideoId}`,
+          triggerEvent: mediaInfo.trigger,
+          httpStatus: res.status,
+        });
       } catch (e) {
-        if (isStale()) return;
-        console.error("Error checking video stream:", e);
-        this.showToast("⚠️ 動画の再生中にエラーが発生しました。", "error");
+        if (!this.isActivePlayback(playbackId) || this.playbackError) return;
+        const errName = e?.name || "Error";
+        if (errName === "AbortError") {
+          this.logPlayerLoad("debug", "ErrorCheckAborted", {
+            fetchErrorName: errName,
+          });
+          return;
+        }
+        if (errName === "TimeoutError") {
+          this.setGenericPlaybackError({
+            diagnosticCode: `診断コード: TIMEOUT • ID: ${targetVideoId}`,
+            triggerEvent: "ErrorCheckTimeout",
+            fetchErrorName: errName,
+          });
+          return;
+        }
+
+        this.setGenericPlaybackError({
+          diagnosticCode: `診断コード: NETWORK_ERROR (${errName}) • ID: ${targetVideoId}`,
+          triggerEvent: "ErrorCheckNetworkFailed",
+          fetchErrorName: errName,
+        });
+      } finally {
+        if (this.errorCheckAbortController === controller) {
+          this.errorCheckAbortController = null;
+        }
       }
     },
 
